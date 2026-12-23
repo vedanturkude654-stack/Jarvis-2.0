@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.R
 import com.jarvis.assistant.service.JarvisUiState
 import com.jarvis.assistant.ui.orb.JarvisOrb
+import com.jarvis.assistant.ui.orb.OrbConfig
 import com.jarvis.assistant.ui.orb.OrbState
 import com.jarvis.assistant.ui.theme.JarvisStatusStyle
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
@@ -50,6 +51,7 @@ import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 @Composable
 fun HomeScreen(
     uiState: JarvisUiState,
+    orbConfig: OrbConfig,
     onOrbClick: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleDebug: () -> Unit,
@@ -60,11 +62,12 @@ fun HomeScreen(
 ) {
     val palette = LocalJarvisPalette.current
     val settingsCd = stringResource(R.string.cd_settings_link)
+    val bgColor = if (uiState.darkTheme) orbConfig.resolvedBackground() else palette.background
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
+            .background(bgColor)
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
         // Plain top-right "settings" link (no icon).
@@ -86,7 +89,7 @@ fun HomeScreen(
             )
         }
 
-        // Centered 3D orb and single monospace status line.
+        // Centered orb and optional monospace status line.
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -103,6 +106,7 @@ fun HomeScreen(
                 persona = uiState.activePersona,
                 accentModeEnabled = uiState.personaAccentsEnabled,
                 pulseEnabled = uiState.pulseEnabled,
+                orbConfig = orbConfig,
                 contentDescriptionText = stringResource(R.string.cd_jarvis_orb),
                 onClick = onOrbClick,
                 modifier = Modifier
@@ -112,26 +116,40 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            Box(
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("status_line")
-                    .combinedClickable(
-                        onClick = {},
-                        onLongClick = onToggleDebug
+            if (orbConfig.showStatusText || uiState.transientError != null || !uiState.hasApiKey) {
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("status_line")
+                        .combinedClickable(
+                            onClick = {},
+                            onLongClick = onToggleDebug
+                        )
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = uiState.statusText,
+                        style = JarvisStatusStyle,
+                        color = if (uiState.transientError != null || !uiState.hasApiKey) {
+                            palette.foreground
+                        } else {
+                            palette.secondary
+                        },
+                        textAlign = TextAlign.Center
                     )
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = uiState.statusText,
-                    style = JarvisStatusStyle,
-                    color = if (uiState.transientError != null || !uiState.hasApiKey) {
-                        palette.foreground
-                    } else {
-                        palette.secondary
-                    },
-                    textAlign = TextAlign.Center
+                }
+            } else {
+                // Keep hidden long-press target even when status label is hidden.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("status_line")
+                        .combinedClickable(
+                            onClick = {},
+                            onLongClick = onToggleDebug
+                        )
                 )
             }
         }

@@ -40,6 +40,7 @@ fun SettingsScreen(
     onToggleWakeWord: (Boolean) -> Unit,
     onToggleWakeLanguage: () -> Unit,
     onOpenVoiceLock: () -> Unit,
+    onOpenOrbStudio: () -> Unit,
     onToggleTheme: (Boolean) -> Unit,
     onTogglePersonaAccents: (Boolean) -> Unit,
     onToggleGamingMode: (Boolean) -> Unit,
@@ -102,7 +103,13 @@ fun SettingsScreen(
             )
             HairlineDivider()
 
-            // 5. Theme & Accents + Gaming Mode
+            // 5. Theme & Accents + Orb Studio + Gaming Mode
+            SettingsNavRow(
+                label = "orb studio",
+                value = "customize",
+                testTag = "settings_orb_studio_row",
+                onClick = onOpenOrbStudio
+            )
             SettingsSwitchRow(
                 label = "theme",
                 description = if (uiState.darkTheme) "black" else "white",
@@ -112,7 +119,7 @@ fun SettingsScreen(
             )
             SettingsSwitchRow(
                 label = "persona accents",
-                description = if (uiState.personaAccentsEnabled) "persona orb + arrivals" else "strict monochrome",
+                description = if (uiState.personaAccentsEnabled) "orb colours + arrivals" else "strict monochrome",
                 checked = uiState.personaAccentsEnabled,
                 onCheckedChange = onTogglePersonaAccents,
                 testTag = "settings_persona_accents_switch"

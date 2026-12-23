@@ -18,6 +18,9 @@ import com.jarvis.assistant.notifications.JarvisNotificationListenerService
 import com.jarvis.assistant.persona.Persona
 import com.jarvis.assistant.persona.PersonaRouter
 import com.jarvis.assistant.tools.ToolDispatcher
+import com.jarvis.assistant.ui.orb.OrbConfig
+import com.jarvis.assistant.ui.orb.OrbPreset
+import com.jarvis.assistant.ui.orb.OrbPresetStore
 import com.jarvis.assistant.ui.orb.OrbState
 import com.jarvis.assistant.vision.CameraVisionStreamer
 import com.jarvis.assistant.vision.ScreenShareBridge
@@ -73,6 +76,7 @@ class JarvisController private constructor(context: Context) {
     private var errorClearJob: Job? = null
 
     val preferences = JarvisPreferences(appContext)
+    val orbPresetStore = OrbPresetStore(appContext)
     val voicePreviewPlayer = VoicePreviewPlayer(preferences)
     val speakerVoiceLock = SpeakerVoiceLock(preferences)
     val gamingModeManager = GamingModeManager(preferences.gamingModeEnabled.value)

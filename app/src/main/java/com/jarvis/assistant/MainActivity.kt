@@ -33,8 +33,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jarvis.assistant.service.JarvisController
 import com.jarvis.assistant.service.JarvisForegroundService
 import com.jarvis.assistant.ui.home.HomeScreen
+import com.jarvis.assistant.ui.orb.OrbConfig
+import com.jarvis.assistant.ui.orb.OrbPreset
 import com.jarvis.assistant.ui.settings.AccessibilityExplainerView
 import com.jarvis.assistant.ui.settings.ApiKeyEditorScreen
+import com.jarvis.assistant.ui.settings.OrbCustomizationScreen
 import com.jarvis.assistant.ui.settings.SettingsScreen
 import com.jarvis.assistant.ui.settings.VoiceLockScreen
 import com.jarvis.assistant.ui.settings.VoicePickerScreen
@@ -46,6 +49,7 @@ private enum class JarvisScreen {
     API_KEY,
     VOICE_PICKER,
     VOICE_LOCK,
+    ORB_STUDIO,
     ACCESSIBILITY
 }
 
@@ -88,6 +92,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val uiState by controller.uiState.collectAsState()
+            val orbConfig by controller.orbPresetStore.config.collectAsState()
+            val orbPresets by controller.orbPresetStore.presets.collectAsState()
             val playingVoice by controller.voicePreviewPlayer.playingVoice.collectAsState()
             val previewError by controller.voicePreviewPlayer.previewError.collectAsState()
 
@@ -109,6 +115,8 @@ class MainActivity : ComponentActivity() {
                 JarvisAppContent(
                     controller = controller,
                     uiState = uiState,
+                    orbConfig = orbConfig,
+                    orbPresets = orbPresets,
                     playingVoice = playingVoice,
                     previewError = previewError,
                     onToggleVisionMode = { enabled ->
@@ -180,6 +188,8 @@ class MainActivity : ComponentActivity() {
 private fun JarvisAppContent(
     controller: JarvisController,
     uiState: com.jarvis.assistant.service.JarvisUiState,
+    orbConfig: OrbConfig,
+    orbPresets: List<OrbPreset>,
     playingVoice: com.jarvis.assistant.data.VoiceOption?,
     previewError: String?,
     onToggleVisionMode: (Boolean) -> Unit,
@@ -195,6 +205,7 @@ private fun JarvisAppContent(
             JarvisScreen.API_KEY,
             JarvisScreen.VOICE_PICKER,
             JarvisScreen.VOICE_LOCK,
+            JarvisScreen.ORB_STUDIO,
             JarvisScreen.ACCESSIBILITY -> JarvisScreen.SETTINGS
             JarvisScreen.SETTINGS -> JarvisScreen.HOME
             JarvisScreen.HOME -> JarvisScreen.HOME
@@ -211,6 +222,7 @@ private fun JarvisAppContent(
         when (current) {
             JarvisScreen.HOME -> HomeScreen(
                 uiState = uiState,
+                orbConfig = orbConfig,
                 onOrbClick = { controller.onOrbTapped() },
                 onOpenSettings = { screen = JarvisScreen.SETTINGS },
                 onToggleDebug = { controller.toggleDebugVisible() },
@@ -228,6 +240,7 @@ private fun JarvisAppContent(
                 onToggleWakeWord = { controller.setWakeWordEnabled(it) },
                 onToggleWakeLanguage = { controller.toggleWakeLanguageMode() },
                 onOpenVoiceLock = { screen = JarvisScreen.VOICE_LOCK },
+                onOpenOrbStudio = { screen = JarvisScreen.ORB_STUDIO },
                 onToggleTheme = { controller.setDarkTheme(it) },
                 onTogglePersonaAccents = { controller.setPersonaAccentsEnabled(it) },
                 onToggleGamingMode = { controller.setGamingModeEnabled(it) },
@@ -273,6 +286,19 @@ private fun JarvisAppContent(
                 onToggleStrict = { controller.setVoiceLockStrict(it) },
                 onThresholdChange = { controller.setVoiceLockThreshold(it) },
                 onRefreshState = { controller.refreshSystemState() },
+                onBack = { screen = JarvisScreen.SETTINGS }
+            )
+
+            JarvisScreen.ORB_STUDIO -> OrbCustomizationScreen(
+                config = orbConfig,
+                presets = orbPresets,
+                activePersona = uiState.activePersona,
+                accentModeEnabled = uiState.personaAccentsEnabled,
+                onUpdateConfig = { controller.orbPresetStore.updateConfig(it) },
+                onSavePreset = { controller.orbPresetStore.savePreset(it) },
+                onLoadPreset = { controller.orbPresetStore.loadPreset(it) },
+                onDeletePreset = { controller.orbPresetStore.deletePreset(it) },
+                onResetDefault = { controller.orbPresetStore.resetToDefault() },
                 onBack = { screen = JarvisScreen.SETTINGS }
             )
 
