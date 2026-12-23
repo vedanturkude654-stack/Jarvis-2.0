@@ -1,0 +1,336 @@
+package com.jarvis.assistant.live
+
+import com.google.gson.JsonObject
+import com.jarvis.assistant.audio.AudioSessionRouter
+import com.jarvis.assistant.audio.ChimePlayer
+import com.jarvis.assistant.audio.MicRecorder
+import com.jarvis.assistant.audio.PcmPlayer
+import com.jarvis.assistant.data.JarvisPreferences
+import com.jarvis.assistant.data.VoiceOption
+import com.jarvis.assistant.gaming.GamingModeManager
+import com.jarvis.assistant.persona.Persona
+import com.jarvis.assistant.persona.PersonaRouter
+import com.jarvis.assistant.tools.ToolDispatcher
+import com.jarvis.assistant.ui.orb.OrbState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+
+/** Manages one active Gemini Live session with tools, vision frames, persona handoffs, and voice switching. */
+class LiveVoiceSession(
+    private val preferences: JarvisPreferences,
+    private val audioRouter: AudioSessionRouter,
+    private val toolDispatcher: ToolDispatcher,
+    private val personaRouter: PersonaRouter,
+    private val gamingModeManager: GamingModeManager,
+    private val onStateChange: (OrbState) -> Unit,
+    private val onAudioLevel: (Float) -> Unit,
+    private val onPersonaChanged: (Persona) -> Unit,
+    private val onTransientError: (String) -> Unit,
+    private val onSessionEnded: () -> Unit
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val liveClient = GeminiLiveClient()
+    private val active = AtomicBoolean(false)
+    private val reconnectCount = AtomicInteger(0)
+    @Volatile private var setupReady = false
+    @Volatile private var pendingVoiceSwitch: VoiceOption? = null
+    @Volatile private var currentState: OrbState = OrbState.LISTENING
+    @Volatile private var lastActivityMs: Long = 0L
+    @Volatile private var stopRequested = false
+
+    private var silenceJob: Job? = null
+    private var voiceSwitchJob: Job? = null
+
+    private val pcmPlayer = PcmPlayer(
+        onAudioLevel = { lvl ->
+            if (active.get() && currentState == OrbState.SPEAKING) onAudioLevel(lvl)
+        },
+        onQueueDrained = {
+            if (active.get() && pendingVoiceSwitch != null) {
+                triggerQuietVoiceReconnect()
+            } else if (active.get() && currentState == OrbState.SPEAKING) {
+                lastActivityMs = System.currentTimeMillis()
+                transition(OrbState.LISTENING)
+            }
+        }
+    )
+
+    private val micRecorder = MicRecorder(
+        onPcmChunk = { chunk, level ->
+            if (!active.get()) return@MicRecorder
+            if (setupReady && currentState != OrbState.SPEAKING) {
+                liveClient.sendAudioChunk(chunk)
+                if (level > SPEECH_LEVEL_THRESHOLD) {
+                    lastActivityMs = System.currentTimeMillis()
+                    if (currentState == OrbState.LISTENING) transition(OrbState.HEARING_YOU)
+                } else if (currentState == OrbState.HEARING_YOU) {
+                    if (System.currentTimeMillis() - lastActivityMs > SPEECH_TAIL_MS) {
+                        transition(OrbState.WAITING_FOR_REPLY)
+                    }
+                }
+                if (currentState == OrbState.LISTENING || currentState == OrbState.HEARING_YOU) {
+                    onAudioLevel(level)
+                }
+            }
+        },
+        onError = { err ->
+            if (active.get()) {
+                onTransientError(err)
+                stop(playChime = false)
+            }
+        }
+    )
+
+    fun start(): Boolean {
+        val apiKey = preferences.getApiKey()
+        if (apiKey.isNullOrBlank()) {
+            onTransientError("add your api key in settings")
+            return false
+        }
+        if (!active.compareAndSet(false, true)) return true
+
+        stopRequested = false
+        setupReady = false
+        pendingVoiceSwitch = null
+        reconnectCount.set(0)
+        lastActivityMs = System.currentTimeMillis()
+        toolDispatcher.resetTaskPlanner()
+
+        audioRouter.acquireVoiceSession(onFocusLost = {
+            if (active.get()) stop(playChime = false)
+        })
+        ChimePlayer.playWakeChime()
+        pcmPlayer.start()
+        transition(OrbState.LISTENING)
+
+        if (!micRecorder.start()) {
+            stop(playChime = false)
+            return false
+        }
+
+        openSocket(apiKey, preferences.selectedVoice.value, preferences.activePersona.value)
+        startSilenceWatchdog()
+        return true
+    }
+
+    fun sendVisionFrame(jpegBytes: ByteArray) {
+        if (!active.get() || !setupReady) return
+        lastActivityMs = System.currentTimeMillis()
+        liveClient.sendVideoFrame(jpegBytes)
+    }
+
+    fun stop(playChime: Boolean = false) {
+        if (!active.compareAndSet(true, false)) return
+        stopRequested = true
+        setupReady = false
+        pendingVoiceSwitch = null
+        silenceJob?.cancel()
+        silenceJob = null
+        voiceSwitchJob?.cancel()
+        voiceSwitchJob = null
+
+        micRecorder.stop()
+        liveClient.close()
+        pcmPlayer.stop()
+        audioRouter.releaseVoiceSession()
+        if (playChime) ChimePlayer.playCloseChime()
+        onAudioLevel(0f)
+        onSessionEnded()
+    }
+
+    fun isActive(): Boolean = active.get()
+
+    private fun openSocket(apiKey: String, voice: VoiceOption, persona: Persona) {
+        val instruction = PromptBuilder.build(
+            userName = preferences.getUserName(),
+            language = preferences.getLanguage(),
+            persona = persona,
+            personaHandoffsEnabled = preferences.personaHandoffsEnabled.value,
+            gamingModeAddendum = gamingModeManager.promptAddendum()
+        )
+        liveClient.connect(
+            apiKey = apiKey,
+            voice = voice,
+            systemInstruction = instruction,
+            includeTools = true,
+            listener = object : GeminiLiveListener {
+                override fun onSetupComplete() {
+                    if (!active.get()) return
+                    setupReady = true
+                    lastActivityMs = System.currentTimeMillis()
+                    if (currentState != OrbState.SPEAKING) transition(OrbState.LISTENING)
+                }
+
+                override fun onAudioPcm(pcm24k: ByteArray) {
+                    if (!active.get()) return
+                    lastActivityMs = System.currentTimeMillis()
+                    if (currentState != OrbState.SPEAKING) transition(OrbState.SPEAKING)
+                    pcmPlayer.enqueue(pcm24k)
+                }
+
+                override fun onInputTranscript(text: String) {
+                    if (!active.get()) return
+                    lastActivityMs = System.currentTimeMillis()
+                    if (preferences.personaHandoffsEnabled.value) {
+                        val current = preferences.activePersona.value
+                        val next = personaRouter.maybeRoute(text, current, true)
+                        if (next != current) {
+                            preferences.setActivePersona(next)
+                            onPersonaChanged(next)
+                            liveClient.sendClientText(
+                                "Say only a brief handoff line: ${personaRouter.handoffLineFor(next)}"
+                            )
+                        }
+                    }
+                    val lowered = text.lowercase()
+                    if (lowered.contains("stop") && lowered.length <= 20) {
+                        toolDispatcher.cancelCurrentTask()
+                    }
+                }
+
+                override fun onInterrupted() {
+                    if (!active.get()) return
+                    pcmPlayer.interrupt()
+                    lastActivityMs = System.currentTimeMillis()
+                    transition(OrbState.LISTENING)
+                }
+
+                override fun onTurnComplete() {
+                    if (!active.get()) return
+                    lastActivityMs = System.currentTimeMillis()
+                    if (pendingVoiceSwitch != null && !pcmPlayer.hasPendingAudio()) {
+                        triggerQuietVoiceReconnect()
+                    } else if (!pcmPlayer.hasPendingAudio()) {
+                        transition(OrbState.LISTENING)
+                    }
+                }
+
+                override fun onToolCall(callId: String, name: String, args: JsonObject) {
+                    if (!active.get()) return
+                    lastActivityMs = System.currentTimeMillis()
+                    transition(OrbState.THINKING)
+                    scope.launch {
+                        val outcome = toolDispatcher.execute(name, args)
+                        if (outcome.switchVoiceTo != null) {
+                            pendingVoiceSwitch = outcome.switchVoiceTo
+                            scheduleVoiceSwitchFallback()
+                        }
+                        if (active.get()) {
+                            liveClient.sendToolResponse(callId, name, outcome.response)
+                        }
+                        if (outcome.shouldCloseSession) {
+                            delay(250)
+                            stop(playChime = false)
+                        }
+                    }
+                }
+
+                override fun onGoAway() {
+                    if (!active.get() || stopRequested) return
+                    attemptQuietReconnect()
+                }
+
+                override fun onClosed(code: Int, reason: String) {
+                    if (!active.get() || stopRequested) return
+                    if (pendingVoiceSwitch != null) {
+                        triggerQuietVoiceReconnect()
+                        return
+                    }
+                    if (code != 1000 && reconnectCount.get() < MAX_RECONNECTS) {
+                        attemptQuietReconnect()
+                    } else {
+                        if (code != 1000) onTransientError("closed ($code)")
+                        stop(playChime = false)
+                    }
+                }
+
+                override fun onError(message: String) {
+                    if (!active.get() || stopRequested) return
+                    if (reconnectCount.get() < MAX_RECONNECTS) {
+                        attemptQuietReconnect()
+                    } else {
+                        onTransientError(message)
+                        stop(playChime = false)
+                    }
+                }
+            }
+        )
+    }
+
+    private fun startSilenceWatchdog() {
+        silenceJob?.cancel()
+        silenceJob = scope.launch {
+            while (active.get()) {
+                delay(500)
+                val idleMs = System.currentTimeMillis() - lastActivityMs
+                if (!pcmPlayer.hasPendingAudio() &&
+                    currentState != OrbState.THINKING &&
+                    idleMs >= SILENCE_TIMEOUT_MS
+                ) {
+                    stop(playChime = false)
+                    break
+                }
+            }
+        }
+    }
+
+    private fun attemptQuietReconnect() {
+        if (!active.get() || stopRequested) return
+        val attempt = reconnectCount.incrementAndGet()
+        if (attempt > MAX_RECONNECTS) {
+            onTransientError("connection dropped")
+            stop(playChime = false)
+            return
+        }
+        setupReady = false
+        val apiKey = preferences.getApiKey() ?: run { stop(playChime = false); return }
+        scope.launch {
+            delay(350L * attempt)
+            if (active.get() && !stopRequested) {
+                openSocket(apiKey, preferences.selectedVoice.value, preferences.activePersona.value)
+            }
+        }
+    }
+
+    private fun scheduleVoiceSwitchFallback() {
+        voiceSwitchJob?.cancel()
+        voiceSwitchJob = scope.launch {
+            delay(4_500)
+            if (active.get() && pendingVoiceSwitch != null) triggerQuietVoiceReconnect()
+        }
+    }
+
+    private fun triggerQuietVoiceReconnect() {
+        val nextVoice = pendingVoiceSwitch ?: return
+        pendingVoiceSwitch = null
+        voiceSwitchJob?.cancel()
+        setupReady = false
+        val apiKey = preferences.getApiKey() ?: return
+        scope.launch {
+            liveClient.close()
+            delay(180)
+            if (active.get() && !stopRequested) {
+                lastActivityMs = System.currentTimeMillis()
+                openSocket(apiKey, nextVoice, preferences.activePersona.value)
+            }
+        }
+    }
+
+    private fun transition(next: OrbState) {
+        currentState = next
+        onStateChange(next)
+    }
+
+    companion object {
+        private const val SILENCE_TIMEOUT_MS = 10_000L
+        private const val SPEECH_LEVEL_THRESHOLD = 0.08f
+        private const val SPEECH_TAIL_MS = 700L
+        private const val MAX_RECONNECTS = 2
+    }
+}

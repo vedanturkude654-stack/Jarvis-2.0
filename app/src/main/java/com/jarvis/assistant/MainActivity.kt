@@ -1,0 +1,285 @@
+package com.jarvis.assistant
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.jarvis.assistant.service.JarvisController
+import com.jarvis.assistant.service.JarvisForegroundService
+import com.jarvis.assistant.ui.home.HomeScreen
+import com.jarvis.assistant.ui.settings.AccessibilityExplainerView
+import com.jarvis.assistant.ui.settings.ApiKeyEditorScreen
+import com.jarvis.assistant.ui.settings.SettingsScreen
+import com.jarvis.assistant.ui.settings.VoiceLockScreen
+import com.jarvis.assistant.ui.settings.VoicePickerScreen
+import com.jarvis.assistant.ui.theme.JarvisTheme
+
+private enum class JarvisScreen {
+    HOME,
+    SETTINGS,
+    API_KEY,
+    VOICE_PICKER,
+    VOICE_LOCK,
+    ACCESSIBILITY
+}
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var controller: JarvisController
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val micGranted = results[Manifest.permission.RECORD_AUDIO] == true || hasMicPermission()
+        if (micGranted && controller.preferences.wakeWordEnabled.value) {
+            JarvisForegroundService.start(this)
+            controller.ensureWakeWordRunning()
+        }
+    }
+
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        controller.setVisionModeEnabled(granted)
+        if (!granted) controller.showTransientError("camera permission denied")
+    }
+
+    private val screenShareLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val started = controller.startScreenShare(result.resultCode, result.data!!)
+            if (!started) controller.showTransientError("screen share failed")
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        controller = JarvisController.get(this)
+        requestStartupPermissions()
+        maybePromptBatteryOptimizationOnce()
+
+        setContent {
+            val uiState by controller.uiState.collectAsState()
+            val playingVoice by controller.voicePreviewPlayer.playingVoice.collectAsState()
+            val previewError by controller.voicePreviewPlayer.previewError.collectAsState()
+
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        controller.refreshSystemState()
+                        if (hasMicPermission() && controller.preferences.wakeWordEnabled.value) {
+                            JarvisForegroundService.start(this@MainActivity)
+                        }
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
+            JarvisTheme(darkTheme = uiState.darkTheme) {
+                JarvisAppContent(
+                    controller = controller,
+                    uiState = uiState,
+                    playingVoice = playingVoice,
+                    previewError = previewError,
+                    onToggleVisionMode = { enabled ->
+                        if (!enabled) {
+                            controller.setVisionModeEnabled(false)
+                        } else if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            controller.setVisionModeEnabled(true)
+                        } else {
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    },
+                    onRequestScreenShare = {
+                        runCatching {
+                            screenShareLauncher.launch(controller.screenShareBridge.createConsentIntent())
+                        }
+                    },
+                    onOpenNotificationSettings = {
+                        runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                    },
+                    onOpenBatterySettings = { openBatteryOptimizationSettings() }
+                )
+            }
+        }
+    }
+
+    private fun requestStartupPermissions() {
+        val needed = mutableListOf<String>()
+        if (!hasMicPermission()) needed.add(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val notifGranted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!notifGranted) needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (needed.isNotEmpty()) {
+            permissionLauncher.launch(needed.toTypedArray())
+        } else if (controller.preferences.wakeWordEnabled.value) {
+            JarvisForegroundService.start(this)
+        }
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun maybePromptBatteryOptimizationOnce() {
+        if (controller.preferences.wasBatteryPromptShown()) return
+        if (controller.isBatteryOptimizationIgnored()) {
+            controller.preferences.markBatteryPromptShown()
+            return
+        }
+        controller.preferences.markBatteryPromptShown()
+        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:$packageName")
+        }
+        runCatching { startActivity(intent) }
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+    }
+
+    private fun hasMicPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+}
+
+@Composable
+private fun JarvisAppContent(
+    controller: JarvisController,
+    uiState: com.jarvis.assistant.service.JarvisUiState,
+    playingVoice: com.jarvis.assistant.data.VoiceOption?,
+    previewError: String?,
+    onToggleVisionMode: (Boolean) -> Unit,
+    onRequestScreenShare: () -> Unit,
+    onOpenNotificationSettings: () -> Unit,
+    onOpenBatterySettings: () -> Unit
+) {
+    var screen by remember { mutableStateOf(JarvisScreen.HOME) }
+
+    BackHandler(enabled = screen != JarvisScreen.HOME) {
+        controller.voicePreviewPlayer.stop()
+        screen = when (screen) {
+            JarvisScreen.API_KEY,
+            JarvisScreen.VOICE_PICKER,
+            JarvisScreen.VOICE_LOCK,
+            JarvisScreen.ACCESSIBILITY -> JarvisScreen.SETTINGS
+            JarvisScreen.SETTINGS -> JarvisScreen.HOME
+            JarvisScreen.HOME -> JarvisScreen.HOME
+        }
+    }
+
+    AnimatedContent(
+        targetState = screen,
+        transitionSpec = {
+            fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(180))
+        },
+        label = "jarvis_screen_fade"
+    ) { current ->
+        when (current) {
+            JarvisScreen.HOME -> HomeScreen(
+                uiState = uiState,
+                onOrbClick = { controller.onOrbTapped() },
+                onOpenSettings = { screen = JarvisScreen.SETTINGS },
+                onToggleDebug = { controller.toggleDebugVisible() },
+                onSelectDebugState = { controller.setDebugState(it) },
+                onChangeDebugAudio = { controller.setDebugAudioLevel(it) },
+                onTogglePulse = { controller.togglePulseEnabled() },
+                onCyclePersona = { controller.cycleDebugPersona() }
+            )
+
+            JarvisScreen.SETTINGS -> SettingsScreen(
+                uiState = uiState,
+                onBack = { screen = JarvisScreen.HOME },
+                onOpenApiKey = { screen = JarvisScreen.API_KEY },
+                onOpenVoicePicker = { screen = JarvisScreen.VOICE_PICKER },
+                onToggleWakeWord = { controller.setWakeWordEnabled(it) },
+                onToggleWakeLanguage = { controller.toggleWakeLanguageMode() },
+                onOpenVoiceLock = { screen = JarvisScreen.VOICE_LOCK },
+                onToggleTheme = { controller.setDarkTheme(it) },
+                onTogglePersonaAccents = { controller.setPersonaAccentsEnabled(it) },
+                onToggleGamingMode = { controller.setGamingModeEnabled(it) },
+                onToggleVisionMode = onToggleVisionMode,
+                onRequestScreenShare = onRequestScreenShare,
+                onToggleNotificationReader = { controller.setNotificationReaderEnabled(it) },
+                onOpenNotificationSettings = onOpenNotificationSettings,
+                onOpenPhoneControl = { screen = JarvisScreen.ACCESSIBILITY },
+                onTogglePersonaHandoffs = { controller.setPersonaHandoffsEnabled(it) },
+                onOpenBatterySettings = onOpenBatterySettings
+            )
+
+            JarvisScreen.API_KEY -> ApiKeyEditorScreen(
+                maskedCurrentKey = uiState.maskedApiKey,
+                selectedVoice = uiState.selectedVoice,
+                onReadStoredKey = { controller.preferences.getApiKey() },
+                onSave = { controller.saveApiKey(it) },
+                onClear = { controller.clearApiKey() },
+                onBack = { screen = JarvisScreen.SETTINGS }
+            )
+
+            JarvisScreen.VOICE_PICKER -> VoicePickerScreen(
+                selectedVoice = uiState.selectedVoice,
+                playingVoice = playingVoice,
+                previewError = previewError,
+                onSelectVoice = { controller.setVoice(it) },
+                onPreviewVoice = { voice ->
+                    controller.setVoice(voice)
+                    controller.voicePreviewPlayer.preview(voice)
+                },
+                onBack = {
+                    controller.voicePreviewPlayer.stop()
+                    screen = JarvisScreen.SETTINGS
+                }
+            )
+
+            JarvisScreen.VOICE_LOCK -> VoiceLockScreen(
+                voiceLock = controller.speakerVoiceLock,
+                voiceLockEnabled = uiState.voiceLockEnabled,
+                voiceLockStrict = uiState.voiceLockStrict,
+                voiceLockThreshold = uiState.voiceLockThreshold,
+                onToggleEnabled = { controller.setVoiceLockEnabled(it) },
+                onToggleStrict = { controller.setVoiceLockStrict(it) },
+                onThresholdChange = { controller.setVoiceLockThreshold(it) },
+                onRefreshState = { controller.refreshSystemState() },
+                onBack = { screen = JarvisScreen.SETTINGS }
+            )
+
+            JarvisScreen.ACCESSIBILITY -> AccessibilityExplainerView(
+                accessibilityEnabled = uiState.accessibilityEnabled,
+                onBack = { screen = JarvisScreen.SETTINGS }
+            )
+        }
+    }
+}

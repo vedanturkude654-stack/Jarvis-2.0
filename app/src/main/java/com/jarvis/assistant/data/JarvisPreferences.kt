@@ -1,0 +1,259 @@
+package com.jarvis.assistant.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import com.jarvis.assistant.persona.Persona
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** Stores settings locally and keeps API key + voiceprint exclusively in EncryptedSharedPreferences. */
+class JarvisPreferences(context: Context) {
+
+    private val appContext = context.applicationContext
+
+    private val plainPrefs: SharedPreferences =
+        appContext.getSharedPreferences(PLAIN_PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val securePrefs: SharedPreferences = createEncryptedPrefs(appContext)
+
+    private val _selectedVoice = MutableStateFlow(
+        VoiceOption.fromName(plainPrefs.getString(KEY_VOICE, null)) ?: VoiceOption.DEFAULT
+    )
+    val selectedVoice: StateFlow<VoiceOption> = _selectedVoice.asStateFlow()
+
+    private val _wakeWordEnabled = MutableStateFlow(
+        plainPrefs.getBoolean(KEY_WAKE_WORD_ENABLED, true)
+    )
+    val wakeWordEnabled: StateFlow<Boolean> = _wakeWordEnabled.asStateFlow()
+
+    private val _wakeLanguageMode = MutableStateFlow(
+        WakeLanguageMode.fromId(plainPrefs.getString(KEY_WAKE_LANGUAGE, null))
+    )
+    val wakeLanguageMode: StateFlow<WakeLanguageMode> = _wakeLanguageMode.asStateFlow()
+
+    private val _darkTheme = MutableStateFlow(
+        plainPrefs.getBoolean(KEY_DARK_THEME, true)
+    )
+    val darkTheme: StateFlow<Boolean> = _darkTheme.asStateFlow()
+
+    // Persona handoffs and orb accent/arrival mode are ON by default; user can lock strict monochrome.
+    private val _personaHandoffsEnabled = MutableStateFlow(
+        plainPrefs.getBoolean(KEY_PERSONA_HANDOFFS, true)
+    )
+    val personaHandoffsEnabled: StateFlow<Boolean> = _personaHandoffsEnabled.asStateFlow()
+
+    private val _personaAccentsEnabled = MutableStateFlow(
+        plainPrefs.getBoolean(KEY_PERSONA_ACCENTS, true)
+    )
+    val personaAccentsEnabled: StateFlow<Boolean> = _personaAccentsEnabled.asStateFlow()
+
+    private val _activePersona = MutableStateFlow(
+        Persona.fromId(plainPrefs.getString(KEY_ACTIVE_PERSONA, null)) ?: Persona.JARVIS
+    )
+    val activePersona: StateFlow<Persona> = _activePersona.asStateFlow()
+
+    private val _voiceLockEnabled = MutableStateFlow(
+        plainPrefs.getBoolean(KEY_VOICE_LOCK_ENABLED, false)
+    )
+    val voiceLockEnabled: StateFlow<Boolean> = _voiceLockEnabled.asStateFlow()
+
+    private val _voiceLockStrict = MutableStateFlow(
+        plainPrefs.getBoolean(KEY_VOICE_LOCK_STRICT, false)
+    )
+    val voiceLockStrict: StateFlow<Boolean> = _voiceLockStrict.asStateFlow()
+
+    private val _voiceLockThreshold = MutableStateFlow(
+        plainPrefs.getFloat(KEY_VOICE_LOCK_THRESHOLD, DEFAULT_VOICE_LOCK_THRESHOLD)
+    )
+    val voiceLockThreshold: StateFlow<Float> = _voiceLockThreshold.asStateFlow()
+
+    private val _gamingModeEnabled = MutableStateFlow(
+        plainPrefs.getBoolean(KEY_GAMING_MODE, false)
+    )
+    val gamingModeEnabled: StateFlow<Boolean> = _gamingModeEnabled.asStateFlow()
+
+    private val _visionModeEnabled = MutableStateFlow(
+        plainPrefs.getBoolean(KEY_VISION_MODE, false)
+    )
+    val visionModeEnabled: StateFlow<Boolean> = _visionModeEnabled.asStateFlow()
+
+    private val _notificationReaderEnabled = MutableStateFlow(
+        plainPrefs.getBoolean(KEY_NOTIFICATION_READER, false)
+    )
+    val notificationReaderEnabled: StateFlow<Boolean> = _notificationReaderEnabled.asStateFlow()
+
+    private val _hasApiKey = MutableStateFlow(hasStoredApiKey())
+    val hasApiKey: StateFlow<Boolean> = _hasApiKey.asStateFlow()
+
+    private val _maskedApiKey = MutableStateFlow(computeMaskedKey())
+    val maskedApiKey: StateFlow<String> = _maskedApiKey.asStateFlow()
+
+    fun getApiKey(): String? =
+        runCatching { securePrefs.getString(KEY_GEMINI_API_KEY, null) }
+            .getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun hasStoredApiKey(): Boolean = getApiKey() != null
+
+    fun saveApiKey(value: String) {
+        val cleaned = value.trim()
+        if (cleaned.isEmpty()) {
+            clearApiKey()
+            return
+        }
+        securePrefs.edit().putString(KEY_GEMINI_API_KEY, cleaned).apply()
+        _hasApiKey.value = true
+        _maskedApiKey.value = mask(cleaned)
+    }
+
+    fun clearApiKey() {
+        securePrefs.edit().remove(KEY_GEMINI_API_KEY).apply()
+        _hasApiKey.value = false
+        _maskedApiKey.value = NOT_SET_LABEL
+    }
+
+    fun saveVoiceprintJson(json: String) {
+        securePrefs.edit().putString(KEY_VOICEPRINT, json).apply()
+    }
+
+    fun getVoiceprintJson(): String? =
+        runCatching { securePrefs.getString(KEY_VOICEPRINT, null) }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    fun clearVoiceprint() {
+        securePrefs.edit().remove(KEY_VOICEPRINT).apply()
+        setVoiceLockEnabled(false)
+    }
+
+    fun hasVoiceprint(): Boolean = getVoiceprintJson() != null
+
+    fun setVoice(voice: VoiceOption) {
+        plainPrefs.edit().putString(KEY_VOICE, voice.voiceName).apply()
+        _selectedVoice.value = voice
+    }
+
+    fun setWakeWordEnabled(enabled: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_WAKE_WORD_ENABLED, enabled).apply()
+        _wakeWordEnabled.value = enabled
+    }
+
+    fun setWakeLanguageMode(mode: WakeLanguageMode) {
+        plainPrefs.edit().putString(KEY_WAKE_LANGUAGE, mode.id).apply()
+        _wakeLanguageMode.value = mode
+    }
+
+    fun setDarkTheme(dark: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_DARK_THEME, dark).apply()
+        _darkTheme.value = dark
+    }
+
+    fun setPersonaHandoffsEnabled(enabled: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_PERSONA_HANDOFFS, enabled).apply()
+        _personaHandoffsEnabled.value = enabled
+        if (!enabled) setActivePersona(Persona.JARVIS)
+    }
+
+    fun setPersonaAccentsEnabled(enabled: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_PERSONA_ACCENTS, enabled).apply()
+        _personaAccentsEnabled.value = enabled
+    }
+
+    fun setActivePersona(persona: Persona) {
+        plainPrefs.edit().putString(KEY_ACTIVE_PERSONA, persona.id).apply()
+        _activePersona.value = persona
+    }
+
+    fun setVoiceLockEnabled(enabled: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_VOICE_LOCK_ENABLED, enabled).apply()
+        _voiceLockEnabled.value = enabled
+    }
+
+    fun setVoiceLockStrict(strict: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_VOICE_LOCK_STRICT, strict).apply()
+        _voiceLockStrict.value = strict
+    }
+
+    fun setVoiceLockThreshold(threshold: Float) {
+        val clamped = threshold.coerceIn(0.40f, 0.85f)
+        plainPrefs.edit().putFloat(KEY_VOICE_LOCK_THRESHOLD, clamped).apply()
+        _voiceLockThreshold.value = clamped
+    }
+
+    fun setGamingModeEnabled(enabled: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_GAMING_MODE, enabled).apply()
+        _gamingModeEnabled.value = enabled
+    }
+
+    fun setVisionModeEnabled(enabled: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_VISION_MODE, enabled).apply()
+        _visionModeEnabled.value = enabled
+    }
+
+    fun setNotificationReaderEnabled(enabled: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_NOTIFICATION_READER, enabled).apply()
+        _notificationReaderEnabled.value = enabled
+    }
+
+    fun getUserName(): String? =
+        plainPrefs.getString(KEY_USER_NAME, null)?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun setUserName(name: String) {
+        plainPrefs.edit().putString(KEY_USER_NAME, name.trim()).apply()
+    }
+
+    fun getLanguage(): String =
+        plainPrefs.getString(KEY_LANGUAGE, DEFAULT_LANGUAGE)?.trim()?.ifEmpty { DEFAULT_LANGUAGE }
+            ?: DEFAULT_LANGUAGE
+
+    fun wasBatteryPromptShown(): Boolean =
+        plainPrefs.getBoolean(KEY_BATTERY_PROMPT_SHOWN, false)
+
+    fun markBatteryPromptShown() {
+        plainPrefs.edit().putBoolean(KEY_BATTERY_PROMPT_SHOWN, true).apply()
+    }
+
+    private fun computeMaskedKey(): String = getApiKey()?.let(::mask) ?: NOT_SET_LABEL
+
+    private fun mask(key: String): String =
+        if (key.length <= 4) "........" else "........" + key.takeLast(4)
+
+    companion object {
+        private const val PLAIN_PREFS_NAME = "jarvis_prefs"
+        private const val SECURE_PREFS_NAME = "jarvis_secure_prefs"
+        private const val KEY_GEMINI_API_KEY = "gemini_api_key"
+        private const val KEY_VOICEPRINT = "speaker_voiceprint"
+        private const val KEY_VOICE = "selected_voice"
+        private const val KEY_WAKE_WORD_ENABLED = "wake_word_enabled"
+        private const val KEY_WAKE_LANGUAGE = "wake_language_mode"
+        private const val KEY_DARK_THEME = "dark_theme"
+        private const val KEY_PERSONA_HANDOFFS = "persona_handoffs_enabled"
+        private const val KEY_PERSONA_ACCENTS = "persona_accents_enabled"
+        private const val KEY_ACTIVE_PERSONA = "active_persona"
+        private const val KEY_VOICE_LOCK_ENABLED = "voice_lock_enabled"
+        private const val KEY_VOICE_LOCK_STRICT = "voice_lock_strict"
+        private const val KEY_VOICE_LOCK_THRESHOLD = "voice_lock_threshold"
+        private const val KEY_GAMING_MODE = "gaming_mode_enabled"
+        private const val KEY_VISION_MODE = "vision_mode_enabled"
+        private const val KEY_NOTIFICATION_READER = "notification_reader_enabled"
+        private const val KEY_USER_NAME = "user_name"
+        private const val KEY_LANGUAGE = "language"
+        private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"
+        private const val DEFAULT_LANGUAGE = "auto"
+        const val DEFAULT_VOICE_LOCK_THRESHOLD = 0.62f
+        const val NOT_SET_LABEL = "not set"
+
+        private fun createEncryptedPrefs(context: Context): SharedPreferences {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            return EncryptedSharedPreferences.create(
+                context,
+                SECURE_PREFS_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }
+    }
+}

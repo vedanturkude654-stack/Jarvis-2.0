@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">Jarvis</string>
+    <string name="accessibility_service_label">Jarvis</string>
+    <string name="accessibility_service_description">Lets Jarvis inspect and interact with screen controls when you ask for phone actions.</string>
+    <string name="notification_channel_name">Jarvis</string>
+    <string name="notification_title">Jarvis</string>
+    <string name="notification_listening_text">listening for hey jarvis</string>
+    <string name="notification_active_text">active</string>
+    <string name="notification_action_stop">Stop</string>
+    <string name="settings_link">settings</string>
+    <string name="back_link">back</string>
+    <string name="status_standby">standby</string>
+    <string name="status_listening">listening</string>
+    <string name="status_hearing_you">hearing you</string>
+    <string name="status_waiting_for_reply">waiting for reply</string>
+    <string name="status_thinking">thinking</string>
+    <string name="status_speaking">speaking</string>
+    <string name="status_missing_key">add your api key in settings</string>
+    <string name="cd_jarvis_orb">Jarvis voice visualizer</string>
+    <string name="cd_settings_link">Open settings</string>
+    <string name="cd_back_link">Go back</string>
+</resources>
