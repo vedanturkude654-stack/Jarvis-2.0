@@ -85,6 +85,11 @@ class JarvisPreferences(context: Context) {
     )
     val notificationReaderEnabled: StateFlow<Boolean> = _notificationReaderEnabled.asStateFlow()
 
+    private val _openSearchInChrome = MutableStateFlow(
+        plainPrefs.getBoolean(KEY_OPEN_SEARCH_IN_CHROME, false)
+    )
+    val openSearchInChrome: StateFlow<Boolean> = _openSearchInChrome.asStateFlow()
+
     private val _hasApiKey = MutableStateFlow(hasStoredApiKey())
     val hasApiKey: StateFlow<Boolean> = _hasApiKey.asStateFlow()
 
@@ -195,6 +200,11 @@ class JarvisPreferences(context: Context) {
         _notificationReaderEnabled.value = enabled
     }
 
+    fun setOpenSearchInChrome(enabled: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_OPEN_SEARCH_IN_CHROME, enabled).apply()
+        _openSearchInChrome.value = enabled
+    }
+
     fun getUserName(): String? =
         plainPrefs.getString(KEY_USER_NAME, null)?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -236,6 +246,7 @@ class JarvisPreferences(context: Context) {
         private const val KEY_GAMING_MODE = "gaming_mode_enabled"
         private const val KEY_VISION_MODE = "vision_mode_enabled"
         private const val KEY_NOTIFICATION_READER = "notification_reader_enabled"
+        private const val KEY_OPEN_SEARCH_IN_CHROME = "open_search_in_chrome"
         private const val KEY_USER_NAME = "user_name"
         private const val KEY_LANGUAGE = "language"
         private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"

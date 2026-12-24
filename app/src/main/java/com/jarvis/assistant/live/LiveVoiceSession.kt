@@ -24,10 +24,13 @@ import java.util.concurrent.atomic.AtomicInteger
 /** Manages one active Gemini Live session with tools, vision frames, persona handoffs, and voice switching. */
 class LiveVoiceSession(
     private val preferences: JarvisPreferences,
+    private val personalityStore: com.jarvis.assistant.persona.PersonalityStore,
+    private val memoryStore: com.jarvis.assistant.memory.MemoryStore,
     private val audioRouter: AudioSessionRouter,
     private val toolDispatcher: ToolDispatcher,
     private val personaRouter: PersonaRouter,
     private val gamingModeManager: GamingModeManager,
+    private val isVoiceVerifiedForSwitch: () -> Boolean,
     private val onStateChange: (OrbState) -> Unit,
     private val onAudioLevel: (Float) -> Unit,
     private val onPersonaChanged: (Persona) -> Unit,
@@ -40,6 +43,7 @@ class LiveVoiceSession(
     private val reconnectCount = AtomicInteger(0)
     @Volatile private var setupReady = false
     @Volatile private var pendingVoiceSwitch: VoiceOption? = null
+    @Volatile private var pendingConfirmLine: String? = null
     @Volatile private var currentState: OrbState = OrbState.LISTENING
     @Volatile private var lastActivityMs: Long = 0L
     @Volatile private var stopRequested = false
@@ -87,7 +91,7 @@ class LiveVoiceSession(
         }
     )
 
-    fun start(): Boolean {
+    fun start(initialConfirmLine: String? = null): Boolean {
         val apiKey = preferences.getApiKey()
         if (apiKey.isNullOrBlank()) {
             onTransientError("add your api key in settings")
@@ -98,6 +102,7 @@ class LiveVoiceSession(
         stopRequested = false
         setupReady = false
         pendingVoiceSwitch = null
+        pendingConfirmLine = initialConfirmLine
         reconnectCount.set(0)
         lastActivityMs = System.currentTimeMillis()
         toolDispatcher.resetTaskPlanner()
@@ -114,7 +119,9 @@ class LiveVoiceSession(
             return false
         }
 
-        openSocket(apiKey, preferences.selectedVoice.value, preferences.activePersona.value)
+        val persona = preferences.activePersona.value
+        val profile = personalityStore.profileFor(persona)
+        openSocket(apiKey, profile.voice, persona)
         startSilenceWatchdog()
         return true
     }
@@ -130,6 +137,7 @@ class LiveVoiceSession(
         stopRequested = true
         setupReady = false
         pendingVoiceSwitch = null
+        pendingConfirmLine = null
         silenceJob?.cancel()
         silenceJob = null
         voiceSwitchJob?.cancel()
@@ -147,12 +155,15 @@ class LiveVoiceSession(
     fun isActive(): Boolean = active.get()
 
     private fun openSocket(apiKey: String, voice: VoiceOption, persona: Persona) {
+        val profile = personalityStore.profileFor(persona)
         val instruction = PromptBuilder.build(
             userName = preferences.getUserName(),
             language = preferences.getLanguage(),
             persona = persona,
             personaHandoffsEnabled = preferences.personaHandoffsEnabled.value,
-            gamingModeAddendum = gamingModeManager.promptAddendum()
+            gamingModeAddendum = gamingModeManager.promptAddendum(),
+            profile = profile,
+            memoryContext = memoryStore.buildPromptContext()
         )
         liveClient.connect(
             apiKey = apiKey,
@@ -165,6 +176,11 @@ class LiveVoiceSession(
                     setupReady = true
                     lastActivityMs = System.currentTimeMillis()
                     if (currentState != OrbState.SPEAKING) transition(OrbState.LISTENING)
+                    val confirm = pendingConfirmLine
+                    if (!confirm.isNullOrBlank()) {
+                        pendingConfirmLine = null
+                        liveClient.sendClientText("Say only this short confirmation in character: $confirm")
+                    }
                 }
 
                 override fun onAudioPcm(pcm24k: ByteArray) {
@@ -177,21 +193,44 @@ class LiveVoiceSession(
                 override fun onInputTranscript(text: String) {
                     if (!active.get()) return
                     lastActivityMs = System.currentTimeMillis()
+                    memoryStore.recordTurn("user", text)
+                    memoryStore.extractAndLearnFromUserText(text)
                     if (preferences.personaHandoffsEnabled.value) {
                         val current = preferences.activePersona.value
-                        val next = personaRouter.maybeRoute(text, current, true)
+                        val customNames = personalityStore.profiles.value.mapValues { it.value.displayName }
+                        val next = personaRouter.maybeRoute(text, current, true, customNames)
                         if (next != current) {
-                            preferences.setActivePersona(next)
-                            onPersonaChanged(next)
-                            liveClient.sendClientText(
-                                "Say only a brief handoff line: ${personaRouter.handoffLineFor(next)}"
-                            )
+                            if (!isVoiceVerifiedForSwitch()) {
+                                com.jarvis.assistant.service.ServiceLogBuffer.log(
+                                    "persona",
+                                    "blocked voice switch to ${next.id} (voice not verified)"
+                                )
+                                onTransientError("verify your voice first to switch modes")
+                                liveClient.sendClientText(
+                                    "Say briefly: Please verify your voice before I switch personalities."
+                                )
+                            } else {
+                                val nextProfile = personalityStore.profileFor(next)
+                                onPersonaChanged(next)
+                                pendingVoiceSwitch = nextProfile.voice
+                                pendingConfirmLine = nextProfile.confirmationLine()
+                                com.jarvis.assistant.service.ServiceLogBuffer.log(
+                                    "persona",
+                                    "verified voice switch -> ${nextProfile.displayName} (${nextProfile.voice.voiceName})"
+                                )
+                                triggerQuietVoiceReconnect()
+                            }
                         }
                     }
                     val lowered = text.lowercase()
                     if (lowered.contains("stop") && lowered.length <= 20) {
                         toolDispatcher.cancelCurrentTask()
                     }
+                }
+
+                override fun onOutputTranscript(text: String) {
+                    if (!active.get()) return
+                    memoryStore.recordTurn("assistant", text)
                 }
 
                 override fun onInterrupted() {

@@ -46,6 +46,17 @@ class DeviceToolExecutor(context: Context) {
     }
 
     fun openUrl(args: JsonObject): JsonObject {
+        val explicit = args.get("explicit_user_request")?.asBoolean ?: false
+        if (!explicit) {
+            return JsonObject().apply {
+                addProperty("ok", false)
+                addProperty("error", "blocked_auto_browser")
+                addProperty(
+                    "message",
+                    "Never open a browser automatically. Answer inside Jarvis using answer_with_search, or ask the user to tap the link."
+                )
+            }
+        }
         val raw = args.get("url")?.asString?.trim().orEmpty()
         if (raw.isBlank()) return err("missing url")
         val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: return err("invalid url")
@@ -57,6 +68,22 @@ class DeviceToolExecutor(context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return startIntent(intent, "url_opened")
+    }
+
+    fun openChrome(args: JsonObject): JsonObject {
+        val explicit = args.get("explicit_user_request")?.asBoolean ?: false
+        if (!explicit) {
+            return JsonObject().apply {
+                addProperty("ok", false)
+                addProperty("error", "blocked_auto_browser")
+                addProperty("message", "Open Chrome only when the user clearly says 'open Chrome'.")
+            }
+        }
+        val pm = appContext.packageManager
+        val launch = pm.getLaunchIntentForPackage("com.android.chrome")?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } ?: return err("chrome_not_installed")
+        return startIntent(launch, "opened_chrome")
     }
 
     @SuppressLint("MissingPermission")

@@ -48,8 +48,11 @@ private enum class JarvisScreen {
     SETTINGS,
     API_KEY,
     VOICE_PICKER,
+    PERSONALITIES,
+    MEMORY,
     VOICE_LOCK,
     ORB_STUDIO,
+    SERVICE_LOGS,
     ACCESSIBILITY
 }
 
@@ -61,6 +64,7 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         val micGranted = results[Manifest.permission.RECORD_AUDIO] == true || hasMicPermission()
+        controller.refreshSystemState()
         if (micGranted && controller.preferences.wakeWordEnabled.value) {
             JarvisForegroundService.start(this)
             controller.ensureWakeWordRunning()
@@ -94,8 +98,14 @@ class MainActivity : ComponentActivity() {
             val uiState by controller.uiState.collectAsState()
             val orbConfig by controller.orbPresetStore.config.collectAsState()
             val orbPresets by controller.orbPresetStore.presets.collectAsState()
+            val profiles by controller.personalityStore.profiles.collectAsState()
+            val memories by controller.memoryStore.memories.collectAsState()
+            val recentTurns by controller.memoryStore.recentTurns.collectAsState()
             val playingVoice by controller.voicePreviewPlayer.playingVoice.collectAsState()
             val previewError by controller.voicePreviewPlayer.previewError.collectAsState()
+            val serviceStatus by com.jarvis.assistant.service.ServiceLogBuffer.status.collectAsState()
+            val serviceError by com.jarvis.assistant.service.ServiceLogBuffer.lastError.collectAsState()
+            val serviceLogs by com.jarvis.assistant.service.ServiceLogBuffer.entries.collectAsState()
 
             val lifecycleOwner = LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner) {
@@ -117,8 +127,15 @@ class MainActivity : ComponentActivity() {
                     uiState = uiState,
                     orbConfig = orbConfig,
                     orbPresets = orbPresets,
+                    profiles = profiles,
+                    memories = memories,
+                    recentTurns = recentTurns,
                     playingVoice = playingVoice,
                     previewError = previewError,
+                    serviceStatus = serviceStatus,
+                    serviceError = serviceError,
+                    serviceLogs = serviceLogs,
+                    micGranted = hasMicPermission(),
                     onToggleVisionMode = { enabled ->
                         if (!enabled) {
                             controller.setVisionModeEnabled(false)
@@ -138,7 +155,10 @@ class MainActivity : ComponentActivity() {
                     onOpenNotificationSettings = {
                         runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
                     },
-                    onOpenBatterySettings = { openBatteryOptimizationSettings() }
+                    onOpenBatterySettings = { openBatteryOptimizationSettings() },
+                    onAllowUnrestrictedBattery = { requestUnrestrictedBattery() },
+                    onRestartService = { JarvisForegroundService.restart(this) },
+                    onStopService = { JarvisForegroundService.stop(this) }
                 )
             }
         }
@@ -169,10 +189,16 @@ class MainActivity : ComponentActivity() {
             return
         }
         controller.preferences.markBatteryPromptShown()
-        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+        requestUnrestrictedBattery()
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun requestUnrestrictedBattery() {
+        val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
             data = Uri.parse("package:$packageName")
         }
-        runCatching { startActivity(intent) }
+        runCatching { startActivity(direct) }
+            .onFailure { openBatteryOptimizationSettings() }
     }
 
     private fun openBatteryOptimizationSettings() {
@@ -190,12 +216,22 @@ private fun JarvisAppContent(
     uiState: com.jarvis.assistant.service.JarvisUiState,
     orbConfig: OrbConfig,
     orbPresets: List<OrbPreset>,
+    profiles: Map<com.jarvis.assistant.persona.Persona, com.jarvis.assistant.persona.PersonalityProfile>,
+    memories: List<com.jarvis.assistant.memory.MemoryItem>,
+    recentTurns: List<com.jarvis.assistant.memory.ConversationTurn>,
     playingVoice: com.jarvis.assistant.data.VoiceOption?,
     previewError: String?,
+    serviceStatus: com.jarvis.assistant.service.WakeServiceStatus,
+    serviceError: String?,
+    serviceLogs: List<com.jarvis.assistant.service.ServiceLogEntry>,
+    micGranted: Boolean,
     onToggleVisionMode: (Boolean) -> Unit,
     onRequestScreenShare: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
-    onOpenBatterySettings: () -> Unit
+    onOpenBatterySettings: () -> Unit,
+    onAllowUnrestrictedBattery: () -> Unit,
+    onRestartService: () -> Unit,
+    onStopService: () -> Unit
 ) {
     var screen by remember { mutableStateOf(JarvisScreen.HOME) }
 
@@ -204,8 +240,11 @@ private fun JarvisAppContent(
         screen = when (screen) {
             JarvisScreen.API_KEY,
             JarvisScreen.VOICE_PICKER,
+            JarvisScreen.PERSONALITIES,
+            JarvisScreen.MEMORY,
             JarvisScreen.VOICE_LOCK,
             JarvisScreen.ORB_STUDIO,
+            JarvisScreen.SERVICE_LOGS,
             JarvisScreen.ACCESSIBILITY -> JarvisScreen.SETTINGS
             JarvisScreen.SETTINGS -> JarvisScreen.HOME
             JarvisScreen.HOME -> JarvisScreen.HOME
@@ -229,7 +268,10 @@ private fun JarvisAppContent(
                 onSelectDebugState = { controller.setDebugState(it) },
                 onChangeDebugAudio = { controller.setDebugAudioLevel(it) },
                 onTogglePulse = { controller.togglePulseEnabled() },
-                onCyclePersona = { controller.cycleDebugPersona() }
+                onCyclePersona = { controller.cycleDebugPersona() },
+                onTapAnswerSource = { url -> controller.openUserTappedLink(url) },
+                onTapAnswerSuggestion = { suggestion -> controller.runInAppSearch(suggestion) },
+                onDismissAnswer = { controller.dismissLatestAnswer() }
             )
 
             JarvisScreen.SETTINGS -> SettingsScreen(
@@ -237,6 +279,9 @@ private fun JarvisAppContent(
                 onBack = { screen = JarvisScreen.HOME },
                 onOpenApiKey = { screen = JarvisScreen.API_KEY },
                 onOpenVoicePicker = { screen = JarvisScreen.VOICE_PICKER },
+                onOpenPersonalities = { screen = JarvisScreen.PERSONALITIES },
+                onOpenMemory = { screen = JarvisScreen.MEMORY },
+                onOpenServiceLogs = { screen = JarvisScreen.SERVICE_LOGS },
                 onToggleWakeWord = { controller.setWakeWordEnabled(it) },
                 onToggleWakeLanguage = { controller.toggleWakeLanguageMode() },
                 onOpenVoiceLock = { screen = JarvisScreen.VOICE_LOCK },
@@ -247,6 +292,7 @@ private fun JarvisAppContent(
                 onToggleVisionMode = onToggleVisionMode,
                 onRequestScreenShare = onRequestScreenShare,
                 onToggleNotificationReader = { controller.setNotificationReaderEnabled(it) },
+                onToggleOpenSearchInChrome = { controller.setOpenSearchInChrome(it) },
                 onOpenNotificationSettings = onOpenNotificationSettings,
                 onOpenPhoneControl = { screen = JarvisScreen.ACCESSIBILITY },
                 onTogglePersonaHandoffs = { controller.setPersonaHandoffsEnabled(it) },
@@ -277,6 +323,48 @@ private fun JarvisAppContent(
                 }
             )
 
+            JarvisScreen.PERSONALITIES -> com.jarvis.assistant.ui.settings.PersonalitySettingsScreen(
+                profiles = profiles,
+                activePersona = uiState.activePersona,
+                defaultPersona = uiState.defaultPersona,
+                playingVoice = playingVoice,
+                previewError = previewError,
+                onSwitchNow = { persona -> controller.switchPersonaFromSettings(persona, confirmOutLoud = true) },
+                onSetDefault = { persona -> controller.setDefaultPersona(persona) },
+                onSaveProfile = { profile -> controller.savePersonalityProfile(profile) },
+                onResetProfile = { persona -> controller.resetPersonalityProfile(persona) },
+                onTestVoice = { profile -> controller.voicePreviewPlayer.previewProfile(profile) },
+                onBack = {
+                    controller.voicePreviewPlayer.stop()
+                    screen = JarvisScreen.SETTINGS
+                }
+            )
+
+            JarvisScreen.MEMORY -> com.jarvis.assistant.ui.settings.MemorySettingsScreen(
+                memories = memories,
+                recentTurns = recentTurns,
+                learningEnabled = uiState.memoryLearningEnabled,
+                onToggleLearning = { controller.setMemoryLearningEnabled(it) },
+                onAddMemory = { cat, key, value ->
+                    val ok = controller.memoryStore.remember(cat, key, value, source = "manual")
+                    if (ok) controller.refreshSystemState()
+                    ok
+                },
+                onDeleteMemory = { id ->
+                    controller.memoryStore.deleteMemory(id)
+                    controller.refreshSystemState()
+                },
+                onClearMemories = {
+                    controller.memoryStore.clearMemories()
+                    controller.refreshSystemState()
+                },
+                onClearHistory = {
+                    controller.memoryStore.clearHistory()
+                    controller.refreshSystemState()
+                },
+                onBack = { screen = JarvisScreen.SETTINGS }
+            )
+
             JarvisScreen.VOICE_LOCK -> VoiceLockScreen(
                 voiceLock = controller.speakerVoiceLock,
                 voiceLockEnabled = uiState.voiceLockEnabled,
@@ -299,6 +387,19 @@ private fun JarvisAppContent(
                 onLoadPreset = { controller.orbPresetStore.loadPreset(it) },
                 onDeletePreset = { controller.orbPresetStore.deletePreset(it) },
                 onResetDefault = { controller.orbPresetStore.resetToDefault() },
+                onBack = { screen = JarvisScreen.SETTINGS }
+            )
+
+            JarvisScreen.SERVICE_LOGS -> com.jarvis.assistant.ui.settings.ServiceLogsScreen(
+                status = serviceStatus,
+                lastError = serviceError,
+                logs = serviceLogs,
+                batteryUnrestricted = uiState.batteryUnrestricted,
+                micGranted = micGranted,
+                onAllowUnrestrictedBattery = onAllowUnrestrictedBattery,
+                onRestartService = onRestartService,
+                onStopService = onStopService,
+                onClearLogs = { com.jarvis.assistant.service.ServiceLogBuffer.clear() },
                 onBack = { screen = JarvisScreen.SETTINGS }
             )
 

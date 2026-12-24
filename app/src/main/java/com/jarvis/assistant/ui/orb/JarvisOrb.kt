@@ -30,11 +30,15 @@ import com.jarvis.assistant.ui.orb.renderers.LightBurstRenderer
 import com.jarvis.assistant.ui.orb.renderers.LiquidBlobRenderer
 import com.jarvis.assistant.ui.orb.renderers.TechCoreRenderer
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-/** Native Compose Canvas orb hosting all 6 styles, smooth style morphing, burst shockwave, and battery saver. */
+/**
+ * Native Compose Canvas orb hosting all 6 styles, per-personality motion physics,
+ * distinct listening/thinking/speaking state animations, and custom personality switching bursts.
+ */
 @Composable
 fun JarvisOrb(
     state: OrbState,
@@ -46,6 +50,8 @@ fun JarvisOrb(
     contentDescriptionText: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    personaDisplayName: String = persona.label.replaceFirstChar { it.uppercase() },
+    switchTriggerToken: Int = 0,
     orbConfig: OrbConfig = OrbConfig.DEFAULT
 ) {
     val activeStyle = orbConfig.styleFor(state)
@@ -59,9 +65,10 @@ fun JarvisOrb(
     var previousStyle by remember { mutableStateOf(activeStyle) }
     var morphProgress by remember { mutableFloatStateOf(1f) }
     var lastPersona by remember { mutableStateOf(persona) }
+    var lastSwitchToken by remember { mutableStateOf(switchTriggerToken) }
     var arrivalProgress by remember { mutableFloatStateOf(1f) }
 
-    // Smooth cross-morph and short burst whenever active style changes.
+    // Smooth cross-morph and short burst whenever active style changes across states or personalities.
     LaunchedEffect(activeStyle) {
         if (activeStyle != previousStyle) {
             morphProgress = 0f
@@ -75,13 +82,14 @@ fun JarvisOrb(
         }
     }
 
-    // Persona handoff arrival sweep.
-    LaunchedEffect(persona) {
-        if (persona != lastPersona) {
+    // Custom dramatic personality switch animation triggered by persona changes or voice switch token.
+    LaunchedEffect(persona, switchTriggerToken) {
+        if (persona != lastPersona || switchTriggerToken != lastSwitchToken) {
             lastPersona = persona
+            lastSwitchToken = switchTriggerToken
             arrivalProgress = 0f
             val startNanos = withFrameNanos { it }
-            val durationNanos = 580_000_000L
+            val durationNanos = 1_100_000_000L
             while (arrivalProgress < 1f) {
                 val now = withFrameNanos { it }
                 arrivalProgress = ((now - startNanos).toFloat() / durationNanos).coerceIn(0f, 1f)
@@ -89,8 +97,25 @@ fun JarvisOrb(
         }
     }
 
+    // Personality-tuned motion speed and pulse cadence.
+    val personaSpeedMult = when (persona) {
+        Persona.JARVIS -> 1.0f
+        Persona.MAYA -> 0.85f
+        Persona.FRIDAY -> 1.25f
+        Persona.ULTRON -> 1.45f
+        Persona.VENOM -> 1.55f
+    }
+
     // Core animation loop with optional battery-saver ~28 fps frame throttle.
-    LaunchedEffect(state, pulseEnabled, orbConfig.animationSpeed, orbConfig.micReactionStrength, orbConfig.rotateClockwise, orbConfig.batterySaver) {
+    LaunchedEffect(
+        state,
+        persona,
+        pulseEnabled,
+        orbConfig.animationSpeed,
+        orbConfig.micReactionStrength,
+        orbConfig.rotateClockwise,
+        orbConfig.batterySaver
+    ) {
         var lastNanos = 0L
         val minFrameNanos = if (orbConfig.batterySaver) 35_000_000L else 0L
         while (true) {
@@ -104,35 +129,42 @@ fun JarvisOrb(
                 val scaledLevel = if (pulseEnabled) (audioLevel * orbConfig.micReactionStrength).coerceIn(0f, 1f) else 0f
                 smoothedLevel += (scaledLevel - smoothedLevel) * (dt * 12f).coerceAtMost(1f)
 
-                val speed = orbConfig.animationSpeed
+                val speed = orbConfig.animationSpeed * personaSpeedMult
                 val dir = if (orbConfig.rotateClockwise) 1f else -1f
                 phase += dt * speed
 
                 val rotSpeedY = when (state) {
                     OrbState.STANDBY -> 0.22f
-                    OrbState.LISTENING -> 0.42f
-                    OrbState.HEARING_YOU -> 0.56f + smoothedLevel * 0.45f
-                    OrbState.WAITING_FOR_REPLY -> 0.34f
-                    OrbState.THINKING -> 1.95f
-                    OrbState.SPEAKING -> 0.62f + smoothedLevel * 0.55f
+                    OrbState.LISTENING -> 0.44f
+                    OrbState.HEARING_YOU -> 0.58f + smoothedLevel * 0.48f
+                    OrbState.WAITING_FOR_REPLY -> 0.36f
+                    OrbState.THINKING -> 2.15f
+                    OrbState.SPEAKING -> 0.68f + smoothedLevel * 0.60f
                 }
                 rotY += rotSpeedY * speed * dir * dt
-                rotX = 0.22f + sin(phase * 0.38f) * 0.08f
+                rotX = 0.22f + sin(phase * 0.38f) * (if (persona == Persona.VENOM) 0.16f else 0.08f)
+
+                val pulseWave = if (pulseEnabled) when (persona) {
+                    Persona.MAYA -> (abs(sin(phase * 2.2f)) * 0.055f) // double-beat heart pulse
+                    Persona.ULTRON -> (sin(phase * 3.4f) * 0.025f)   // crisp reactor hum
+                    Persona.VENOM -> (sin(phase * 4.2f) * 0.050f)    // wild symbiote surge
+                    else -> (sin(phase * 1.3f) * 0.032f)
+                } else 0f
 
                 val targetRadius = when (state) {
-                    OrbState.STANDBY -> 1f + if (pulseEnabled) sin(phase * 1.15f) * 0.032f else 0f
-                    OrbState.LISTENING -> 1f + smoothedLevel * 0.16f
-                    OrbState.HEARING_YOU -> 1.03f + smoothedLevel * 0.24f
-                    OrbState.WAITING_FOR_REPLY -> 0.96f + if (pulseEnabled) sin(phase * 2.1f) * 0.035f else 0f
-                    OrbState.THINKING -> 0.80f
-                    OrbState.SPEAKING -> 1.02f + smoothedLevel * 0.26f + if (pulseEnabled) sin(phase * 5.8f) * 0.025f else 0f
+                    OrbState.STANDBY -> 1f + pulseWave
+                    OrbState.LISTENING -> 1f + smoothedLevel * 0.18f + pulseWave * 0.5f
+                    OrbState.HEARING_YOU -> 1.04f + smoothedLevel * 0.26f
+                    OrbState.WAITING_FOR_REPLY -> 0.96f + pulseWave
+                    OrbState.THINKING -> 0.84f + abs(sin(phase * 2.8f)) * 0.06f
+                    OrbState.SPEAKING -> 1.03f + smoothedLevel * 0.28f + pulseWave
                 }
                 val targetAlpha = when (state) {
-                    OrbState.STANDBY -> 0.62f
-                    OrbState.LISTENING -> 0.86f + smoothedLevel * 0.14f
+                    OrbState.STANDBY -> 0.68f
+                    OrbState.LISTENING -> 0.88f + smoothedLevel * 0.12f
                     OrbState.HEARING_YOU -> 0.96f
-                    OrbState.WAITING_FOR_REPLY -> 0.78f
-                    OrbState.THINKING -> 0.94f
+                    OrbState.WAITING_FOR_REPLY -> 0.82f
+                    OrbState.THINKING -> 0.95f
                     OrbState.SPEAKING -> 1.0f
                 }
 
@@ -163,66 +195,62 @@ fun JarvisOrb(
             val center = Offset(size.width * 0.5f, size.height * 0.5f)
             val densityScale = (density / 2.75f).coerceIn(0.75f, 1.45f)
 
-            // During style transition, cross-fade outgoing (shrinking) and incoming (expanding) styles with a burst.
             if (morphProgress < 1f && previousStyle != activeStyle) {
                 val outPrimary = if (accentModeEnabled) orbConfig.resolvedPrimary(previousStyle) else dotColor
                 val outGlow = if (accentModeEnabled) orbConfig.resolvedGlow(previousStyle) else dotColor
-                val outCtx = OrbRenderContext(
-                    center = center,
-                    baseRadius = baseRadius * (1f - morphProgress * 0.32f),
-                    state = state,
-                    level = smoothedLevel,
-                    phase = phase,
-                    rotY = rotY,
-                    rotX = rotX,
-                    alpha = (smoothedAlpha * (1f - morphProgress)).coerceIn(0f, 1f),
-                    primary = outPrimary,
-                    glow = outGlow,
-                    config = orbConfig,
-                    densityScale = densityScale
+                drawOrbStyle(
+                    this,
+                    previousStyle,
+                    OrbRenderContext(
+                        center, baseRadius * (1f - morphProgress * 0.32f), state, smoothedLevel,
+                        phase, rotY, rotX, (smoothedAlpha * (1f - morphProgress)).coerceIn(0f, 1f),
+                        outPrimary, outGlow, orbConfig, densityScale
+                    )
                 )
-                drawOrbStyle(this, previousStyle, outCtx)
-
-                val inScale = 0.65f + 0.35f * morphProgress
-                val inCtx = OrbRenderContext(
-                    center = center,
-                    baseRadius = baseRadius * inScale,
-                    state = state,
-                    level = smoothedLevel,
-                    phase = phase,
-                    rotY = rotY,
-                    rotX = rotX,
-                    alpha = (smoothedAlpha * morphProgress).coerceIn(0f, 1f),
-                    primary = primaryColor,
-                    glow = glowColor,
-                    config = orbConfig,
-                    densityScale = densityScale
+                drawOrbStyle(
+                    this,
+                    activeStyle,
+                    OrbRenderContext(
+                        center, baseRadius * (0.65f + 0.35f * morphProgress), state, smoothedLevel,
+                        phase, rotY, rotX, (smoothedAlpha * morphProgress).coerceIn(0f, 1f),
+                        primaryColor, glowColor, orbConfig, densityScale
+                    )
                 )
-                drawOrbStyle(this, activeStyle, inCtx)
                 drawMorphBurst(this, center, baseRadius, morphProgress, primaryColor, glowColor, densityScale)
             } else {
-                val ctx = OrbRenderContext(
-                    center = center,
-                    baseRadius = baseRadius,
+                drawOrbStyle(
+                    this,
+                    activeStyle,
+                    OrbRenderContext(
+                        center, baseRadius, state, smoothedLevel, phase, rotY, rotX,
+                        smoothedAlpha, primaryColor, glowColor, orbConfig, densityScale
+                    )
+                )
+            }
+
+            // Distinct per-personality listening, thinking, and speaking ring/wave animations.
+            if (state != OrbState.STANDBY) {
+                drawPersonaStateSignature(
+                    scope = this,
+                    persona = persona,
                     state = state,
-                    level = smoothedLevel,
+                    center = center,
+                    radius = baseRadius,
                     phase = phase,
-                    rotY = rotY,
-                    rotX = rotX,
-                    alpha = smoothedAlpha,
+                    level = smoothedLevel,
                     primary = primaryColor,
                     glow = glowColor,
-                    config = orbConfig,
                     densityScale = densityScale
                 )
-                drawOrbStyle(this, activeStyle, ctx)
             }
         }
 
         PersonaTransitionOverlay(
             persona = persona,
+            displayName = personaDisplayName,
             arrivalProgress = arrivalProgress,
             color = primaryColor,
+            glowColor = glowColor,
             modifier = Modifier.fillMaxSize()
         )
     }
@@ -236,6 +264,85 @@ private fun drawOrbStyle(scope: DrawScope, style: OrbStyle, ctx: OrbRenderContex
         OrbStyle.HEX_REACTOR -> HexReactorRenderer.draw(scope, ctx)
         OrbStyle.LIGHT_BURST -> LightBurstRenderer.draw(scope, ctx)
         OrbStyle.LIQUID_BLOB -> LiquidBlobRenderer.draw(scope, ctx)
+    }
+}
+
+/** Draws each personality's signature animation overlay during listening, thinking, and speaking. */
+private fun drawPersonaStateSignature(
+    scope: DrawScope,
+    persona: Persona,
+    state: OrbState,
+    center: Offset,
+    radius: Float,
+    phase: Float,
+    level: Float,
+    primary: Color,
+    glow: Color,
+    densityScale: Float
+) {
+    val isListening = state == OrbState.LISTENING || state == OrbState.HEARING_YOU
+    val isThinking = state == OrbState.THINKING || state == OrbState.WAITING_FOR_REPLY
+    val outer = radius * 1.18f
+
+    when (persona) {
+        Persona.JARVIS -> {
+            val count = if (isThinking) 18 else 12
+            val sweep = phase * (if (isThinking) 2.6f else 1.2f)
+            for (i in 0 until count) {
+                val a = (2f * PI.toFloat() * i / count) + sweep
+                val amp = if (isListening) (1f + level * 0.25f) else if (isThinking) 0.94f else (1f + abs(sin(phase * 5f + i)) * 0.2f)
+                val p = Offset(center.x + cos(a) * outer * amp, center.y + sin(a) * outer * amp)
+                scope.drawCircle(primary.copy(alpha = 0.6f), radius = 2.0f * densityScale, center = p)
+            }
+        }
+        Persona.MAYA -> {
+            val beat = (abs(sin(phase * if (isThinking) 3.0f else 2.2f))) * 0.14f
+            scope.drawCircle(
+                color = glow.copy(alpha = 0.42f + beat),
+                radius = outer * (0.98f + beat + level * 0.18f),
+                center = center,
+                style = Stroke(width = 1.8f * densityScale)
+            )
+            if (isListening || !isThinking) {
+                for (i in 0 until 6) {
+                    val a = phase * 0.9f + i * (PI.toFloat() / 3f)
+                    val p = Offset(center.x + cos(a) * outer * 1.08f, center.y + sin(a) * outer * 1.08f)
+                    scope.drawCircle(primary.copy(alpha = 0.72f), radius = (2.6f + level * 2.2f) * densityScale, center = p)
+                }
+            }
+        }
+        Persona.FRIDAY -> {
+            val segments = if (isThinking) 8 else 16
+            val spin = phase * (if (isThinking) 3.4f else 1.5f)
+            for (i in 0 until segments) {
+                val a = (2f * PI.toFloat() * i / segments) + spin
+                val bar = (if (isListening) 0.08f + level * 0.22f else if (isThinking) 0.14f else 0.08f + abs(sin(phase * 8f + i * 0.9f)) * 0.24f) * radius
+                val p1 = Offset(center.x + cos(a) * outer, center.y + sin(a) * outer)
+                val p2 = Offset(center.x + cos(a) * (outer + bar), center.y + sin(a) * (outer + bar))
+                scope.drawLine((if (i % 2 == 0) primary else glow).copy(alpha = 0.85f), p1, p2, strokeWidth = 2.4f * densityScale)
+            }
+        }
+        Persona.ULTRON -> {
+            val spin = phase * (if (isThinking) -3.2f else 1.1f)
+            val pts = Array(6) { i ->
+                val a = (PI.toFloat() / 3f * i) + spin
+                val r = outer * (1f + if (isListening) level * 0.16f else if (isThinking) 0.05f else abs(sin(phase * 6f)) * 0.12f)
+                Offset(center.x + cos(a) * r, center.y + sin(a) * r)
+            }
+            for (i in 0 until 6) {
+                scope.drawLine(primary.copy(alpha = 0.78f), pts[i], pts[(i + 1) % 6], strokeWidth = 2.2f * densityScale)
+            }
+        }
+        Persona.VENOM -> {
+            val tendrils = if (isThinking) 10 else 14
+            for (i in 0 until tendrils) {
+                val a = (2f * PI.toFloat() * i / tendrils) + phase * (if (isThinking) 2.9f else 1.8f)
+                val wobble = sin(phase * 6f + i * 1.4f) * radius * (if (isListening) 0.10f else 0.18f)
+                val p1 = Offset(center.x + cos(a) * (radius * 0.95f), center.y + sin(a) * (radius * 0.95f))
+                val p2 = Offset(center.x + cos(a + 0.16f) * (outer + wobble + level * radius * 0.2f), center.y + sin(a + 0.16f) * (outer + wobble + level * radius * 0.2f))
+                scope.drawLine((if (i % 2 == 0) primary else glow).copy(alpha = 0.75f), p1, p2, strokeWidth = 2.4f * densityScale)
+            }
+        }
     }
 }
 

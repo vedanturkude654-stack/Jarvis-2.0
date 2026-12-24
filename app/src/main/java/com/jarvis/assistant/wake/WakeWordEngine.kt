@@ -8,45 +8,65 @@ import android.media.MediaRecorder
 import com.google.gson.JsonParser
 import com.jarvis.assistant.data.WakeLanguageMode
 import com.jarvis.assistant.data.WakePhrases
+import com.jarvis.assistant.service.ServiceLogBuffer
 import com.jarvis.assistant.voiceauth.SpeakerVoiceLock
 import org.vosk.Model
 import org.vosk.Recognizer
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** Offline Vosk wake-word engine with English + Hinglish/Marathi packs, cooldown guard, and optional voice lock. */
+/** Offline Vosk wake-word engine with AudioRecord diagnostics, cooldown guard, and voice verification. */
 class WakeWordEngine(
     private val context: Context,
     private val languageModeProvider: () -> WakeLanguageMode,
     private val voiceLock: SpeakerVoiceLock,
-    private val onWakeDetected: (String) -> Unit
+    private val onStopped: (reason: String, shouldRetry: Boolean) -> Unit = { _, _ -> },
+    private val onWakeDetected: (phrase: String, voiceVerified: Boolean) -> Unit
 ) {
     private val running = AtomicBoolean(false)
     @Volatile private var model: Model? = null
     @Volatile private var audioRecord: AudioRecord? = null
     @Volatile private var lastTriggerAtMs: Long = 0L
+    @Volatile private var manualStop = false
     private var workerThread: Thread? = null
 
     @Synchronized
     fun start(): Boolean {
         if (!running.compareAndSet(false, true)) return true
+        manualStop = false
 
-        val loadedModel = model ?: VoskModelLoader.loadModel(context).also { model = it }
+        val loadedModel = model ?: run {
+            ServiceLogBuffer.log("vosk", "loading offline wake model...")
+            VoskModelLoader.loadModel(context).also { loaded ->
+                model = loaded
+                if (loaded != null) {
+                    ServiceLogBuffer.log("vosk", "offline wake model ready")
+                } else {
+                    ServiceLogBuffer.log("vosk", "failed to load offline model")
+                }
+            }
+        }
         if (loadedModel == null) {
             running.set(false)
+            onStopped("model load failed", false)
             return false
         }
 
-        val recorder = createRecorderWithFallback()
+        val recorderResult = createRecorderWithFallback()
+        val recorder = recorderResult.first
         if (recorder == null) {
             running.set(false)
+            ServiceLogBuffer.log("audio", "AudioRecord unavailable (${recorderResult.second})")
+            onStopped(recorderResult.second, true)
             return false
         }
         audioRecord = recorder
         val mode = languageModeProvider()
+        ServiceLogBuffer.log("audio", "AudioRecord initialized (${recorderResult.second}, pack=${mode.label})")
 
         val thread = Thread({
             var recognizer: Recognizer? = null
-            // Circular 2-second PCM buffer for optional local speaker verification.
+            var stopReason = "stopped"
+            var shouldRetry = false
             val ringBuffer = ShortArray(RING_SAMPLES)
             var ringPos = 0
             try {
@@ -57,8 +77,12 @@ class WakeWordEngine(
                 )
                 recorder.startRecording()
                 if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                    stopReason = "mic failed to start recording"
+                    shouldRetry = true
+                    ServiceLogBuffer.log("audio", stopReason)
                     return@Thread
                 }
+                ServiceLogBuffer.log("wake", "listening for Hey Jarvis (bg thread active)")
 
                 val buffer = ShortArray(CHUNK_SAMPLES)
                 while (running.get()) {
@@ -76,27 +100,45 @@ class WakeWordEngine(
                                 now - lastTriggerAtMs >= COOLDOWN_MS
                             ) {
                                 val ordered = unwrapRing(ringBuffer, ringPos)
-                                if (voiceLock.verify(ordered)) {
+                                val allowed = voiceLock.verify(ordered)
+                                val verified = voiceLock.isLastVoiceVerified()
+                                ServiceLogBuffer.log(
+                                    "wake",
+                                    "heard=\"$text\" allowed=$allowed verified=$verified score=${"%.2f".format(voiceLock.lastScore.value)}"
+                                )
+                                if (allowed) {
                                     lastTriggerAtMs = now
+                                    stopReason = "wake_triggered"
                                     running.set(false)
-                                    onWakeDetected(text)
+                                    onWakeDetected(text, verified)
                                     break
+                                } else {
+                                    ServiceLogBuffer.log("voicelock", "wake blocked by strict voice lock")
                                 }
                             }
                         }
-                        // Ignore partialResult to prevent false wake triggers.
                     } else if (read < 0) {
+                        stopReason = "AudioRecord read error code=$read"
+                        shouldRetry = true
+                        ServiceLogBuffer.log("audio", stopReason)
                         break
                     }
                 }
-            } catch (_: SecurityException) {
-                // Mic permission revoked; exit cleanly.
-            } catch (_: Exception) {
-                // Audio or Vosk native issue; exit cleanly.
+            } catch (se: SecurityException) {
+                stopReason = "mic permission revoked"
+                shouldRetry = false
+                ServiceLogBuffer.log("error", "SecurityException: ${se.message ?: "RECORD_AUDIO revoked"}")
+            } catch (e: Exception) {
+                stopReason = "wake loop error: ${e.javaClass.simpleName}"
+                shouldRetry = true
+                ServiceLogBuffer.log("error", "$stopReason (${e.message.orEmpty()})")
             } finally {
                 runCatching { recognizer?.close() }
                 releaseRecorderOnly()
                 running.set(false)
+                if (!manualStop && stopReason != "wake_triggered") {
+                    onStopped(stopReason, shouldRetry)
+                }
             }
         }, "jarvis-wake-word")
 
@@ -108,6 +150,7 @@ class WakeWordEngine(
     /** Synchronously stops and releases AudioRecord before another mic owner takes over. */
     @Synchronized
     fun stopAndRelease() {
+        manualStop = true
         running.set(false)
         runCatching { audioRecord?.stop() }
         val thread = workerThread
@@ -151,19 +194,19 @@ class WakeWordEngine(
     }
 
     @SuppressLint("MissingPermission")
-    private fun createRecorderWithFallback(): AudioRecord? {
+    private fun createRecorderWithFallback(): Pair<AudioRecord?, String> {
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         )
-        if (minBuf <= 0) return null
+        if (minBuf <= 0) return null to "invalid minBufferSize=$minBuf"
         val bufSize = maxOf(minBuf * 2, CHUNK_SAMPLES * 4)
-        val sources = intArrayOf(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.MIC
+        val sources = listOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION to "VOICE_RECOGNITION",
+            MediaRecorder.AudioSource.MIC to "MIC"
         )
-        for (source in sources) {
+        for ((source, label) in sources) {
             val candidate = runCatching {
                 AudioRecord(
                     source,
@@ -172,13 +215,15 @@ class WakeWordEngine(
                     AudioFormat.ENCODING_PCM_16BIT,
                     bufSize
                 )
+            }.onFailure { err ->
+                ServiceLogBuffer.log("audio", "$label init threw ${err.javaClass.simpleName}")
             }.getOrNull()
             if (candidate != null && candidate.state == AudioRecord.STATE_INITIALIZED) {
-                return candidate
+                return candidate to label
             }
             candidate?.release()
         }
-        return null
+        return null to "no AudioRecord source initialized"
     }
 
     companion object {

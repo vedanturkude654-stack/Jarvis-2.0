@@ -29,8 +29,29 @@ class VoicePreviewPlayer(
     val previewError: StateFlow<String?> = _previewError.asStateFlow()
 
     fun preview(voice: VoiceOption) {
-        stop()
         preferences.setVoice(voice)
+        previewInternal(
+            voice = voice,
+            systemPrompt = "Follow the user's exact request immediately with no extra words.",
+            line = "Say only: Hi, this is my new voice."
+        )
+    }
+
+    fun previewProfile(profile: com.jarvis.assistant.persona.PersonalityProfile) {
+        previewInternal(
+            voice = profile.voice,
+            systemPrompt = profile.buildStylePromptBlock() +
+                "\nSay only the exact confirmation line requested, in character.",
+            line = "Say only: ${profile.confirmationLine()}"
+        )
+    }
+
+    private fun previewInternal(
+        voice: VoiceOption,
+        systemPrompt: String,
+        line: String
+    ) {
+        stop()
         val apiKey = preferences.getApiKey()
         if (apiKey.isNullOrBlank()) {
             _previewError.value = "add api key first"
@@ -59,11 +80,11 @@ class VoicePreviewPlayer(
             client.connect(
                 apiKey = apiKey,
                 voice = voice,
-                systemInstruction = "Follow the user's exact request immediately with no extra words.",
+                systemInstruction = systemPrompt,
                 includeTools = false,
                 listener = object : GeminiLiveListener {
                     override fun onSetupComplete() {
-                        client.sendClientText("Say only: Hi, this is my new voice.")
+                        client.sendClientText(line)
                     }
 
                     override fun onAudioPcm(pcm24k: ByteArray) {

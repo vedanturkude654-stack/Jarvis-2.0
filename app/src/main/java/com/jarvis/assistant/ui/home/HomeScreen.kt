@@ -58,7 +58,10 @@ fun HomeScreen(
     onSelectDebugState: (OrbState) -> Unit,
     onChangeDebugAudio: (Float) -> Unit,
     onTogglePulse: () -> Unit,
-    onCyclePersona: () -> Unit
+    onCyclePersona: () -> Unit,
+    onTapAnswerSource: (String) -> Unit,
+    onTapAnswerSuggestion: (String) -> Unit,
+    onDismissAnswer: () -> Unit
 ) {
     val palette = LocalJarvisPalette.current
     val settingsCd = stringResource(R.string.cd_settings_link)
@@ -104,6 +107,8 @@ fun HomeScreen(
                 audioLevel = uiState.audioLevel,
                 dotColor = palette.foreground,
                 persona = uiState.activePersona,
+                personaDisplayName = uiState.activePersonaDisplayName,
+                switchTriggerToken = uiState.personalitySwitchToken,
                 accentModeEnabled = uiState.personaAccentsEnabled,
                 pulseEnabled = uiState.pulseEnabled,
                 orbConfig = orbConfig,
@@ -150,6 +155,28 @@ fun HomeScreen(
                             onClick = {},
                             onLongClick = onToggleDebug
                         )
+                )
+            }
+        }
+
+        // In-app grounded answer overlay (never opens Chrome automatically).
+        AnimatedVisibility(
+            visible = uiState.latestAnswer != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .widthIn(max = 560.dp)
+                .padding(horizontal = 16.dp, vertical = 16.dp)
+                .heightIn(max = 360.dp)
+        ) {
+            uiState.latestAnswer?.let { answer ->
+                GroundedAnswerPanel(
+                    answer = answer,
+                    onTapSource = onTapAnswerSource,
+                    onTapSuggestion = onTapAnswerSuggestion,
+                    onDismiss = onDismissAnswer
                 )
             }
         }

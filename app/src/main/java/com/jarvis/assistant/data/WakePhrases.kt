@@ -13,25 +13,37 @@ enum class WakeLanguageMode(val id: String, val label: String) {
     }
 }
 
-/** Single source of truth for offline wake phrases across English and Hinglish/Marathi packs. */
+/**
+ * Single source of truth for offline wake phrases.
+ * "Hey Jarvis" stays active in every mode. Personality switching accepts strictly "send <name>" / "activate <name>".
+ */
 object WakePhrases {
     val PHRASES: List<String> = listOf("hey jarvis", "ok jarvis", "jarvis")
 
-    val HINGLISH_MARATHI_PHRASES: List<String> = listOf(
-        "are jarvis",
-        "jarvis aik",
-        "maya ko bulao",
-        "friday ko bhejo",
-        "ultron",
-        "venom"
+    val SEND_ACTIVATE_PHRASES: List<String> = listOf(
+        "send jarvis", "activate jarvis",
+        "send maya", "activate maya",
+        "send friday", "activate friday",
+        "send ultron", "activate ultron",
+        "send venom", "activate venom"
     )
 
-    val EN_GRAMMAR_JSON: String =
-        "[\"hey jarvis\",\"ok jarvis\",\"jarvis\",\"[unk]\"]"
+    val HINGLISH_MARATHI_PHRASES: List<String> = listOf(
+        "are jarvis",
+        "jarvis aik"
+    ) + SEND_ACTIVATE_PHRASES
+
+    val EN_GRAMMAR_JSON: String = buildString {
+        append('[')
+        (PHRASES + SEND_ACTIVATE_PHRASES).forEach { phrase ->
+            append('"').append(phrase).append("\",")
+        }
+        append("\"[unk]\"]")
+    }
 
     val HINGLISH_MARATHI_GRAMMAR_JSON: String = buildString {
         append('[')
-        (PHRASES + HINGLISH_MARATHI_PHRASES).forEach { phrase ->
+        (PHRASES + HINGLISH_MARATHI_PHRASES).distinct().forEach { phrase ->
             append('"').append(phrase).append("\",")
         }
         append("\"[unk]\"]")
@@ -44,18 +56,18 @@ object WakePhrases {
 
     fun isExactWakePhrase(text: String, mode: WakeLanguageMode = WakeLanguageMode.EN_US): Boolean {
         val normalized = normalize(text)
-        if (PHRASES.contains(normalized)) return true
+        if (PHRASES.contains(normalized) || SEND_ACTIVATE_PHRASES.contains(normalized)) return true
         return mode == WakeLanguageMode.HINGLISH_MARATHI &&
             HINGLISH_MARATHI_PHRASES.contains(normalized)
     }
 
-    /** Maps a finalized wake trigger to a target persona when using persona callouts. */
+    /** Maps strictly "send <name>" / "activate <name>" wake triggers to a target persona. */
     fun targetPersonaFor(text: String): Persona? = when (normalize(text)) {
-        "maya ko bulao" -> Persona.MAYA
-        "friday ko bhejo" -> Persona.FRIDAY
-        "ultron" -> Persona.ULTRON
-        "venom" -> Persona.VENOM
-        "hey jarvis", "ok jarvis", "jarvis", "are jarvis", "jarvis aik" -> Persona.JARVIS
+        "send jarvis", "activate jarvis" -> Persona.JARVIS
+        "send maya", "activate maya" -> Persona.MAYA
+        "send friday", "activate friday" -> Persona.FRIDAY
+        "send ultron", "activate ultron" -> Persona.ULTRON
+        "send venom", "activate venom" -> Persona.VENOM
         else -> null
     }
 

@@ -37,6 +37,9 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenApiKey: () -> Unit,
     onOpenVoicePicker: () -> Unit,
+    onOpenPersonalities: () -> Unit,
+    onOpenMemory: () -> Unit,
+    onOpenServiceLogs: () -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
     onToggleWakeLanguage: () -> Unit,
     onOpenVoiceLock: () -> Unit,
@@ -47,6 +50,7 @@ fun SettingsScreen(
     onToggleVisionMode: (Boolean) -> Unit,
     onRequestScreenShare: () -> Unit,
     onToggleNotificationReader: (Boolean) -> Unit,
+    onToggleOpenSearchInChrome: (Boolean) -> Unit,
     onOpenNotificationSettings: () -> Unit,
     onOpenPhoneControl: () -> Unit,
     onTogglePersonaHandoffs: (Boolean) -> Unit,
@@ -74,8 +78,20 @@ fun SettingsScreen(
             SettingsNavRow("api key", uiState.maskedApiKey, "settings_api_key_row", onOpenApiKey)
             HairlineDivider()
 
-            // 2. Voice
+            // 2. Voice & Personalities
             SettingsNavRow("voice", uiState.selectedVoice.displayName, "settings_voice_row", onOpenVoicePicker)
+            SettingsNavRow(
+                label = "personalities",
+                value = uiState.activePersonaDisplayName,
+                testTag = "settings_personalities_row",
+                onClick = onOpenPersonalities
+            )
+            SettingsNavRow(
+                label = "memory",
+                value = if (!uiState.memoryLearningEnabled) "paused" else "${uiState.memoryCount} saved",
+                testTag = "settings_memory_row",
+                onClick = onOpenMemory
+            )
             HairlineDivider()
 
             // 3. Wake Word + language pack
@@ -91,6 +107,12 @@ fun SettingsScreen(
                 value = uiState.wakeLanguageMode.label,
                 testTag = "settings_wake_language_row",
                 onClick = onToggleWakeLanguage
+            )
+            SettingsNavRow(
+                label = "service & logs",
+                value = if (uiState.batteryUnrestricted) "unrestricted" else "diagnostics",
+                testTag = "settings_service_logs_row",
+                onClick = onOpenServiceLogs
             )
             HairlineDivider()
 
@@ -162,7 +184,14 @@ fun SettingsScreen(
             )
             HairlineDivider()
 
-            // 7. Phone Control
+            // 7. Phone Control & Search
+            SettingsSwitchRow(
+                label = "open search in chrome",
+                description = if (uiState.openSearchInChrome) "opens Google Search results in Chrome" else "keeps answers inside Jarvis only",
+                checked = uiState.openSearchInChrome,
+                onCheckedChange = onToggleOpenSearchInChrome,
+                testTag = "settings_open_search_chrome_switch"
+            )
             SettingsNavRow(
                 label = "phone control",
                 value = if (uiState.accessibilityEnabled) "on" else "off",
@@ -174,7 +203,7 @@ fun SettingsScreen(
             // 8. Persona Handoffs
             SettingsSwitchRow(
                 label = "persona handoffs",
-                description = "jarvis, maya, friday, ultron, venom (1500ms cooldown)",
+                description = "voice switch: say \"send <name>\" or \"activate <name>\"",
                 checked = uiState.personaHandoffsEnabled,
                 onCheckedChange = onTogglePersonaHandoffs,
                 testTag = "settings_persona_handoffs_switch"

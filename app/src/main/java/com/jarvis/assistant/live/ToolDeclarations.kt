@@ -29,10 +29,30 @@ object ToolDeclarations {
                 listOf("seconds")
             ))
             add(decl(
+                "answer_with_search",
+                "Looks up current information (news, weather, prices, scores) to answer inside Jarvis in text and voice without opening a browser.",
+                props(
+                    "query" to strProp("Search question to look up."),
+                    "language" to strProp("Optional language code matching the user's speech (e.g. en, hi, mr, auto).")
+                ),
+                listOf("query")
+            ))
+            add(decl(
                 "open_url",
-                "Opens an http or https URL directly in the browser or matching app.",
-                props("url" to strProp("Full http or https URL.")),
-                listOf("url")
+                "Opens an http or https URL ONLY when the user explicitly tapped a link or clearly asked to open a specific website in Chrome.",
+                props(
+                    "url" to strProp("Full http or https URL."),
+                    "explicit_user_request" to boolProp("Must be true ONLY when the user clearly requested opening Chrome or a link.")
+                ),
+                listOf("url", "explicit_user_request")
+            ))
+            add(decl(
+                "open_chrome",
+                "Opens Google Chrome ONLY when the user clearly says 'open Chrome'. Never call this to answer a question.",
+                props(
+                    "explicit_user_request" to boolProp("Must be true ONLY when the user clearly said 'open Chrome'.")
+                ),
+                listOf("explicit_user_request")
             ))
             add(decl(
                 "call_contact",
@@ -66,8 +86,11 @@ object ToolDeclarations {
             ))
             add(decl(
                 "open_app",
-                "Launches an installed app by its label or package name.",
-                props("name" to strProp("App display name or package name.")),
+                "Launches an installed app by its label or package name. Do NOT launch Chrome or any browser unless explicit_user_request is true.",
+                props(
+                    "name" to strProp("App display name or package name."),
+                    "explicit_user_request" to boolProp("True only if user explicitly asked to open that browser app.")
+                ),
                 listOf("name")
             ))
             add(decl(
@@ -132,6 +155,28 @@ object ToolDeclarations {
                 "Returns recent non-financial notifications only when the user asks to hear them.",
                 props("limit" to intProp("Max notifications to return (1-10).")),
                 emptyList()
+            ))
+            add(decl(
+                "save_memory",
+                "Saves a helpful, non-sensitive fact, preference, favorite, routine, or note learned from the conversation so Jarvis remembers it in future chats. Never save passwords, PINs, OTPs, card numbers, or API keys.",
+                props(
+                    "category" to strProp("One of: preference, fact, habit, note."),
+                    "key" to strProp("Short topic key (e.g. favorite food, location, name, morning routine)."),
+                    "value" to strProp("Concise fact or preference to remember.")
+                ),
+                listOf("category", "key", "value")
+            ))
+            add(decl(
+                "recall_memories",
+                "Searches saved user memories and learned preferences by keyword.",
+                props("query" to strProp("Keyword or topic to look up. Leave empty to list recent memories.")),
+                emptyList()
+            ))
+            add(decl(
+                "forget_memory",
+                "Deletes saved memories matching a key or topic when the user asks Jarvis to forget something.",
+                props("key" to strProp("Topic or keyword to forget.")),
+                listOf("key")
             ))
         }
 

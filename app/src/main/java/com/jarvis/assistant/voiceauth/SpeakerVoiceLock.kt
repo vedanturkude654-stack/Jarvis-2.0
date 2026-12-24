@@ -23,6 +23,10 @@ class SpeakerVoiceLock(
     private val _lastScore = MutableStateFlow(0f)
     val lastScore: StateFlow<Float> = _lastScore.asStateFlow()
 
+    // True only when a voiceprint is enrolled and the latest utterance met or exceeded threshold.
+    private val _lastVerifiedPassed = MutableStateFlow(false)
+    val lastVerifiedPassed: StateFlow<Boolean> = _lastVerifiedPassed.asStateFlow()
+
     private val _enrolledCount = MutableStateFlow(0)
     val enrolledCount: StateFlow<Int> = _enrolledCount.asStateFlow()
 
@@ -103,28 +107,35 @@ class SpeakerVoiceLock(
         true
     }
 
-    /** Verifies recent wake-word PCM against stored voiceprint. Relaxed mode logs score without blocking. */
+    /** Verifies recent wake-word PCM against stored voiceprint. Always sets lastVerifiedPassed strictly. */
     fun verify(recentPcm: ShortArray): Boolean {
         val enabled = preferences.voiceLockEnabled.value
         val template = cachedTemplate
-        if (!enabled || template == null) {
-            _lastScore.value = 1f
-            return true
+        if (template == null) {
+            _lastScore.value = 0f
+            _lastVerifiedPassed.value = false
+            return true // Allow wake when no voiceprint enrolled; personality switch still requires verification.
         }
         val probe = VoiceprintEngine.extractEmbedding(recentPcm)
         if (probe == null) {
             _lastScore.value = 0f
-            return !preferences.voiceLockStrict.value
+            _lastVerifiedPassed.value = false
+            com.jarvis.assistant.service.ServiceLogBuffer.log("voicelock", "no speech embedding extracted")
+            return !(enabled && preferences.voiceLockStrict.value)
         }
         val score = VoiceprintEngine.similarity(template, probe)
         _lastScore.value = score
         val threshold = preferences.voiceLockThreshold.value
-        return if (preferences.voiceLockStrict.value) {
-            score >= threshold
-        } else {
-            true // Relaxed fallback allows wake while surfacing the live match score.
-        }
+        val verified = score >= threshold
+        _lastVerifiedPassed.value = verified
+        com.jarvis.assistant.service.ServiceLogBuffer.log(
+            "voicelock",
+            "score=${"%.2f".format(score)} threshold=${"%.2f".format(threshold)} pass=$verified"
+        )
+        return if (enabled && preferences.voiceLockStrict.value) verified else true
     }
+
+    fun isLastVoiceVerified(): Boolean = cachedTemplate != null && _lastVerifiedPassed.value
 
     fun clearEnrollment() {
         synchronized(enrolledSamples) { enrolledSamples.clear() }
@@ -133,6 +144,7 @@ class SpeakerVoiceLock(
         _enrolledCount.value = 0
         _isEnrolled.value = false
         _lastScore.value = 0f
+        _lastVerifiedPassed.value = false
     }
 
     private fun loadTemplate(): FloatArray? {

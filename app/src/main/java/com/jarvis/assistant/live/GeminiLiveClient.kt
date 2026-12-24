@@ -22,6 +22,7 @@ interface GeminiLiveListener {
     fun onSetupComplete()
     fun onAudioPcm(pcm24k: ByteArray)
     fun onInputTranscript(text: String)
+    fun onOutputTranscript(text: String) = Unit
     fun onInterrupted()
     fun onTurnComplete()
     fun onToolCall(callId: String, name: String, args: JsonObject)
@@ -181,6 +182,7 @@ class GeminiLiveClient(
                 })
             })
             add("inputAudioTranscription", JsonObject())
+            add("outputAudioTranscription", JsonObject())
             if (includeTools) {
                 add("tools", ToolDeclarations.buildToolsArray())
             }
@@ -218,6 +220,11 @@ class GeminiLiveClient(
             ?.get("text")?.asString
             ?.takeIf { it.isNotBlank() }
             ?.let { listener.onInputTranscript(it) }
+
+        serverContent.getAsJsonObject("outputTranscription")
+            ?.get("text")?.asString
+            ?.takeIf { it.isNotBlank() }
+            ?.let { listener.onOutputTranscript(it) }
 
         serverContent.getAsJsonObject("modelTurn")
             ?.getAsJsonArray("parts")
