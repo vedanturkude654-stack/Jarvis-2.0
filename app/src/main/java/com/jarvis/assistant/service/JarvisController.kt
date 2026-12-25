@@ -24,8 +24,8 @@ import com.jarvis.assistant.planner.TaskPlanner
 import com.jarvis.assistant.planner.TaskProgress
 import com.jarvis.assistant.routines.JarvisRoutine
 import com.jarvis.assistant.routines.RoutineStore
+import com.jarvis.assistant.search.GeminiGroundedSearchRepository
 import com.jarvis.assistant.search.GroundedAnswer
-import com.jarvis.assistant.search.PlaceholderGroundedSearchRepository
 import com.jarvis.assistant.search.SafeUrlValidator
 import com.jarvis.assistant.tools.QuickCommandParser
 import com.jarvis.assistant.tools.ToolDispatcher
@@ -113,7 +113,7 @@ class JarvisController private constructor(context: Context) {
     val voicePreviewPlayer = VoicePreviewPlayer(preferences)
     val speakerVoiceLock = SpeakerVoiceLock(preferences)
     val gamingModeManager = GamingModeManager(preferences.gamingModeEnabled.value)
-    private val searchRepository = PlaceholderGroundedSearchRepository()
+    private val searchRepository = GeminiGroundedSearchRepository(preferences)
 
     private val audioRouter = AudioSessionRouter(appContext)
     private val personaRouter = PersonaRouter()
@@ -373,10 +373,24 @@ class JarvisController private constructor(context: Context) {
             }
             updateUserTranscript(text)
             if (preferences.hasStoredApiKey()) {
-                startLiveSession(initialConfirmLine = null)
-                delay(1_200)
-                if (activeSession?.sendUserText(text) != true) {
-                    runInAppSearch(text)
+                // Queue text inside the live session so it sends immediately on setupComplete (no race condition).
+                // For question/research queries when idle, run live Gemini grounded search right inside Jarvis!
+                val isQuestion = text.contains('?') ||
+                    Regex("^(what|who|where|when|why|how|which|tell me|explain|search|find|latest|news|weather|price|score)\\b", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(text)
+                if (isQuestion) {
+                    _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "researching...") }
+                    val result = searchRepository.search(text, preferences.getLanguage())
+                    _uiState.update { cur ->
+                        cur.copy(
+                            latestAnswer = result,
+                            orbState = if (activeSession?.isActive() == true) cur.orbState else OrbState.STANDBY,
+                            statusText = computeStatusText(OrbState.STANDBY, cur.hasApiKey, null)
+                        )
+                    }
+                    updateAssistantTranscript(result.answerText)
+                } else {
+                    startLiveSession(initialConfirmLine = null, initialUserText = text)
                 }
             } else {
                 runInAppSearch(text)
@@ -478,8 +492,15 @@ class JarvisController private constructor(context: Context) {
 
     fun runInAppSearch(query: String) {
         scope.launch {
+            _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "researching...") }
             val result = searchRepository.search(query, preferences.getLanguage())
-            _uiState.update { it.copy(latestAnswer = result) }
+            _uiState.update { cur ->
+                cur.copy(
+                    latestAnswer = result,
+                    orbState = if (activeSession?.isActive() == true) cur.orbState else OrbState.STANDBY,
+                    statusText = computeStatusText(OrbState.STANDBY, cur.hasApiKey, null)
+                )
+            }
         }
     }
 
@@ -506,7 +527,7 @@ class JarvisController private constructor(context: Context) {
         }
     }
 
-    fun startLiveSession(initialConfirmLine: String? = null) {
+    fun startLiveSession(initialConfirmLine: String? = null, initialUserText: String? = null) {
         scope.launch {
             micMutex.withLock {
                 if (activeSession?.isActive() == true) return@withLock
@@ -575,7 +596,7 @@ class JarvisController private constructor(context: Context) {
                     }
                 )
                 activeSession = session
-                val started = session.start(initialConfirmLine)
+                val started = session.start(initialConfirmLine, initialUserText)
                 if (!started) {
                     activeSession = null
                     ensureWakeWordRunningLocked()

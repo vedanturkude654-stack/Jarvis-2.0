@@ -46,9 +46,12 @@ class LiveVoiceSession(
     @Volatile private var setupReady = false
     @Volatile private var pendingVoiceSwitch: VoiceOption? = null
     @Volatile private var pendingConfirmLine: String? = null
+    @Volatile private var pendingInitialUserText: String? = null
     @Volatile private var currentState: OrbState = OrbState.LISTENING
     @Volatile private var lastActivityMs: Long = 0L
     @Volatile private var stopRequested = false
+    private val userTranscriptBuf = StringBuilder()
+    private val assistantTranscriptBuf = StringBuilder()
 
     private var silenceJob: Job? = null
     private var voiceSwitchJob: Job? = null
@@ -93,7 +96,7 @@ class LiveVoiceSession(
         }
     )
 
-    fun start(initialConfirmLine: String? = null): Boolean {
+    fun start(initialConfirmLine: String? = null, initialUserText: String? = null): Boolean {
         val apiKey = preferences.getApiKey()
         if (apiKey.isNullOrBlank()) {
             onTransientError("add your api key in settings")
@@ -105,6 +108,9 @@ class LiveVoiceSession(
         setupReady = false
         pendingVoiceSwitch = null
         pendingConfirmLine = initialConfirmLine
+        pendingInitialUserText = initialUserText?.trim()?.takeIf { it.isNotEmpty() }
+        synchronized(userTranscriptBuf) { userTranscriptBuf.setLength(0) }
+        synchronized(assistantTranscriptBuf) { assistantTranscriptBuf.setLength(0) }
         reconnectCount.set(0)
         lastActivityMs = System.currentTimeMillis()
         toolDispatcher.resetTaskPlanner()
@@ -137,7 +143,12 @@ class LiveVoiceSession(
     fun sendUserText(text: String): Boolean {
         if (!active.get() || !setupReady) return false
         lastActivityMs = System.currentTimeMillis()
-        onUserTranscript(text)
+        synchronized(userTranscriptBuf) {
+            userTranscriptBuf.setLength(0)
+            userTranscriptBuf.append(text.trim())
+        }
+        synchronized(assistantTranscriptBuf) { assistantTranscriptBuf.setLength(0) }
+        onUserTranscript(text.trim())
         transition(OrbState.THINKING)
         return liveClient.sendClientText(text)
     }
@@ -148,6 +159,7 @@ class LiveVoiceSession(
         setupReady = false
         pendingVoiceSwitch = null
         pendingConfirmLine = null
+        pendingInitialUserText = null
         silenceJob?.cancel()
         silenceJob = null
         voiceSwitchJob?.cancel()
@@ -186,6 +198,12 @@ class LiveVoiceSession(
                     setupReady = true
                     lastActivityMs = System.currentTimeMillis()
                     if (currentState != OrbState.SPEAKING) transition(OrbState.LISTENING)
+                    val initialText = pendingInitialUserText
+                    if (!initialText.isNullOrBlank()) {
+                        pendingInitialUserText = null
+                        sendUserText(initialText)
+                        return
+                    }
                     val confirm = pendingConfirmLine
                     if (!confirm.isNullOrBlank()) {
                         pendingConfirmLine = null
@@ -203,13 +221,21 @@ class LiveVoiceSession(
                 override fun onInputTranscript(text: String) {
                     if (!active.get()) return
                     lastActivityMs = System.currentTimeMillis()
-                    onUserTranscript(text)
+                    val fullUser = synchronized(userTranscriptBuf) {
+                        if (assistantTranscriptBuf.isNotEmpty()) {
+                            // New user turn started after assistant finished speaking.
+                            userTranscriptBuf.setLength(0)
+                            synchronized(assistantTranscriptBuf) { assistantTranscriptBuf.setLength(0) }
+                        }
+                        appendTranscriptChunk(userTranscriptBuf, text)
+                    }
+                    onUserTranscript(fullUser)
                     memoryStore.recordTurn("user", text)
                     memoryStore.extractAndLearnFromUserText(text)
                     if (preferences.personaHandoffsEnabled.value) {
                         val current = preferences.activePersona.value
                         val customNames = personalityStore.profiles.value.mapValues { it.value.displayName }
-                        val next = personaRouter.maybeRoute(text, current, true, customNames)
+                        val next = personaRouter.maybeRoute(fullUser, current, true, customNames)
                         if (next != current) {
                             if (!isVoiceVerifiedForSwitch()) {
                                 com.jarvis.assistant.service.ServiceLogBuffer.log(
@@ -233,8 +259,8 @@ class LiveVoiceSession(
                             }
                         }
                     }
-                    val lowered = text.lowercase().trim()
-                    if (lowered.length <= 24 && STOP_PHRASES.any { lowered.contains(it) }) {
+                    val lowered = fullUser.lowercase().trim()
+                    if (lowered.length <= 28 && STOP_PHRASES.any { lowered.contains(it) }) {
                         toolDispatcher.cancelCurrentTask()
                     }
                 }
@@ -242,7 +268,10 @@ class LiveVoiceSession(
                 override fun onOutputTranscript(text: String) {
                     if (!active.get()) return
                     lastActivityMs = System.currentTimeMillis()
-                    onAssistantTranscript(text)
+                    val fullAssistant = synchronized(assistantTranscriptBuf) {
+                        appendTranscriptChunk(assistantTranscriptBuf, text)
+                    }
+                    onAssistantTranscript(fullAssistant)
                     memoryStore.recordTurn("assistant", text)
                 }
 
@@ -378,6 +407,21 @@ class LiveVoiceSession(
     private fun transition(next: OrbState) {
         currentState = next
         onStateChange(next)
+    }
+
+    private fun appendTranscriptChunk(buf: StringBuilder, chunk: String): String {
+        val trimmed = chunk.trim()
+        if (trimmed.isEmpty()) return buf.toString()
+        if (buf.isNotEmpty() && !buf.endsWith(" ") && !chunk.startsWith(" ") &&
+            trimmed.first() !in listOf('.', ',', '!', '?', ':', ';', '\'')
+        ) {
+            buf.append(' ')
+        }
+        buf.append(trimmed)
+        if (buf.length > 260) {
+            buf.delete(0, buf.length - 260)
+        }
+        return buf.toString()
     }
 
     companion object {

@@ -102,14 +102,13 @@ class RoutineStore(context: Context) {
             JarvisRoutine(
                 id = "morning",
                 name = "Morning",
-                description = "Volume 65%, torch off, device status, weather & news",
+                description = "Torch off, media 65%, phone status, recent alerts",
                 triggers = listOf("good morning", "morning briefing", "morning mode", "subah ho gayi"),
                 steps = listOf(
                     RoutineStep("Turn flashlight off", "set_flashlight", """{"enabled":false}"""),
                     RoutineStep("Set media volume to 65%", "set_volume", """{"level":65,"stream":"media"}"""),
                     RoutineStep("Check phone status", "get_device_status", "{}"),
-                    RoutineStep("Read recent notifications", "read_notifications", """{"limit":5}"""),
-                    RoutineStep("Fetch today's weather & headlines", "answer_with_search", """{"query":"today weather and top news headlines"}""")
+                    RoutineStep("Read recent notifications", "read_notifications", """{"limit":5}""")
                 ),
                 isBuiltIn = true
             ),

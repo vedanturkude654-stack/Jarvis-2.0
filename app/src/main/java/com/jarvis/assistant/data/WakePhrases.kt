@@ -30,9 +30,7 @@ object WakePhrases {
 
     val HINGLISH_MARATHI_PHRASES: List<String> = listOf(
         "are jarvis",
-        "jarvis aik",
-        "sun jarvis",
-        "bhai jarvis"
+        "jarvis aik"
     ) + SEND_ACTIVATE_PHRASES
 
     val EN_GRAMMAR_JSON: String = buildString {
@@ -69,23 +67,20 @@ object WakePhrases {
     }
 
     /**
-     * Matches a wake phrase inside streaming Vosk partial output so activation does not wait
-     * for end-of-utterance silence. Avoids matching bare "jarvis" on noisy single-word partials
-     * unless it is the entire clean partial or paired with a greeting prefix.
+     * Matches multi-word wake phrases inside streaming Vosk partial output so activation
+     * does not wait for trailing silence. Deliberately skips bare single-word "jarvis"
+     * in partials to avoid false triggers during normal conversation or TV audio.
      */
     fun matchWakePhraseInPartial(text: String, mode: WakeLanguageMode = WakeLanguageMode.EN_US): String? {
         val normalized = normalize(text)
         if (normalized.isEmpty() || normalized == "[unk]") return null
 
-        // Check longer multi-word triggers first so "send friday" wins over "jarvis".
-        val candidates = phrasesFor(mode).sortedByDescending { it.length }
+        val candidates = phrasesFor(mode)
+            .filter { it.contains(' ') }
+            .sortedByDescending { it.length }
         for (phrase in candidates) {
-            if (phrase == "jarvis") {
-                if (normalized == "jarvis") return phrase
-            } else {
-                val pattern = Regex("(^|\\s)${Regex.escape(phrase)}(\\s|$)")
-                if (pattern.containsMatchIn(normalized)) return phrase
-            }
+            val pattern = Regex("(^|\\s)${Regex.escape(phrase)}(\\s|$)")
+            if (pattern.containsMatchIn(normalized)) return phrase
         }
         return null
     }

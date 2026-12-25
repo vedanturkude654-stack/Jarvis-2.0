@@ -126,21 +126,37 @@ class ToolDispatcher(
             val parsedArgs = parseArgsObject(step.argsJson)
             val outcome = executeInternal(step.tool, parsedArgs, allowNestedBatch = false)
             val ok = outcome.response.get("ok")?.asBoolean == true
-            if (ok) {
-                succeeded++
-                val detail = outcome.response.get("status")?.asString
-                    ?: outcome.response.get("result")?.asString
-                    ?: "done"
-                planner.updateStep(index, StepState.DONE, detail)
-            } else {
-                failed++
-                val err = outcome.response.get("error")?.asString ?: "failed"
-                planner.updateStep(index, StepState.FAILED, err)
+            val errCode = outcome.response.get("error")?.asString
+            val isOptionalSkip = !ok && errCode in setOf(
+                "notification_reader_off",
+                "notification_access_denied",
+                "dnd_permission_needed"
+            )
+            when {
+                ok -> {
+                    succeeded++
+                    val detail = outcome.response.get("status")?.asString
+                        ?: outcome.response.get("result")?.asString
+                        ?: "done"
+                    planner.updateStep(index, StepState.DONE, detail)
+                }
+                isOptionalSkip -> {
+                    val reason = when (errCode) {
+                        "dnd_permission_needed" -> "dnd blocked"
+                        else -> "off in settings"
+                    }
+                    planner.updateStep(index, StepState.SKIPPED, reason)
+                }
+                else -> {
+                    failed++
+                    planner.updateStep(index, StepState.FAILED, errCode ?: "failed")
+                }
             }
             results.add(JsonObject().apply {
                 addProperty("step", step.label)
                 addProperty("tool", step.tool)
                 addProperty("ok", ok)
+                addProperty("skipped", isOptionalSkip)
                 add("output", outcome.response)
             })
             if (index < steps.lastIndex) delay(STEP_PACE_MS)
@@ -150,7 +166,7 @@ class ToolDispatcher(
         val summary = when {
             cancelled -> "${routine.name} cancelled"
             failed == 0 -> "${routine.name} complete ($succeeded/${steps.size})"
-            else -> "${routine.name}: $succeeded done, $failed skipped/failed"
+            else -> "${routine.name}: $succeeded done, $failed failed"
         }
         if (!cancelled) {
             planner.finishPlan(summary)

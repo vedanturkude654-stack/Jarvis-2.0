@@ -91,14 +91,26 @@ fun RoutinesScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = routine.name.lowercase(),
-                                    fontFamily = FontFamily.SansSerif,
-                                    fontWeight = FontWeight.Normal,
-                                    fontSize = 17.sp,
-                                    color = palette.foreground
-                                )
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = routine.name.lowercase(),
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontWeight = FontWeight.Normal,
+                                        fontSize = 17.sp,
+                                        color = palette.foreground
+                                    )
+                                    Text(
+                                        text = if (routine.isBuiltIn) "built-in" else "custom",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.sp,
+                                        letterSpacing = 1.2.sp,
+                                        color = palette.secondary
+                                    )
+                                }
                                 Text(
                                     text = routine.description,
                                     fontFamily = FontFamily.SansSerif,
@@ -113,7 +125,7 @@ fun RoutinesScreen(
                                 if (!routine.isBuiltIn) {
                                     Box(
                                         modifier = Modifier
-                                            .heightIn(min = 38.dp)
+                                            .heightIn(min = 44.dp)
                                             .clickable { onDeleteRoutine(routine.id) }
                                             .padding(horizontal = 10.dp, vertical = 8.dp),
                                         contentAlignment = Alignment.Center
@@ -127,11 +139,11 @@ fun RoutinesScreen(
                                 }
                                 Box(
                                     modifier = Modifier
-                                        .heightIn(min = 38.dp)
+                                        .heightIn(min = 44.dp)
                                         .testTag("run_routine_${routine.id}")
-                                        .border(onePx, palette.foreground, RoundedCornerShape(18.dp))
+                                        .border(onePx, palette.foreground, RoundedCornerShape(22.dp))
                                         .clickable { onRunRoutine(routine) }
-                                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(

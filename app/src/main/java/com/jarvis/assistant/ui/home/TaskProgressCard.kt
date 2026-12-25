@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -32,7 +34,7 @@ import com.jarvis.assistant.planner.TaskProgress
 import com.jarvis.assistant.ui.theme.JarvisStatusStyle
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 
-/** Compact live step-by-step progress card shown while Jarvis executes a routine or batch command. */
+/** Compact scrollable live step-by-step progress card shown during routines or batch commands. */
 @Composable
 fun TaskProgressCard(
     progress: TaskProgress,
@@ -54,8 +56,8 @@ fun TaskProgressCard(
             .fillMaxWidth()
             .testTag("task_progress_card")
             .border(onePx, palette.hairline, shape)
-            .background(palette.background.copy(alpha = 0.94f), shape)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .background(palette.background.copy(alpha = 0.96f), shape)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
@@ -73,7 +75,7 @@ fun TaskProgressCard(
                 )
                 val statusLabel = when {
                     progress.cancelled -> "cancelled"
-                    progress.isRunning -> "step ${progress.completedCount + 1} of ${progress.steps.size}"
+                    progress.isRunning -> "step ${(progress.completedCount + 1).coerceAtMost(progress.steps.size)} of ${progress.steps.size}"
                     else -> progress.summary ?: "done"
                 }
                 Text(
@@ -89,7 +91,7 @@ fun TaskProgressCard(
 
             Box(
                 modifier = Modifier
-                    .heightIn(min = 36.dp)
+                    .heightIn(min = 38.dp)
                     .testTag(if (progress.isRunning) "cancel_task_button" else "dismiss_task_button")
                     .clickable(onClick = if (progress.isRunning) onCancel else onDismiss)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -103,7 +105,6 @@ fun TaskProgressCard(
             }
         }
 
-        // Sleek 2dp hairline progress bar
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -119,9 +120,14 @@ fun TaskProgressCard(
             )
         }
 
-        // Step list (capped cleanly for compact viewport)
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            progress.steps.take(6).forEach { step ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 156.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            progress.steps.forEach { step ->
                 val marker = when (step.state) {
                     StepState.DONE -> "✓"
                     StepState.RUNNING -> "›"
@@ -131,7 +137,7 @@ fun TaskProgressCard(
                 }
                 val color = when (step.state) {
                     StepState.RUNNING -> palette.foreground
-                    StepState.DONE -> palette.foreground.copy(alpha = 0.78f)
+                    StepState.DONE -> palette.foreground.copy(alpha = 0.8f)
                     StepState.FAILED -> palette.foreground
                     StepState.SKIPPED, StepState.PENDING -> palette.secondary
                 }
@@ -158,7 +164,7 @@ fun TaskProgressCard(
                     )
                     if (!step.detail.isNullOrBlank() && step.state != StepState.PENDING) {
                         Text(
-                            text = step.detail.lowercase().take(18),
+                            text = step.detail.lowercase().take(20),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp,
                             color = palette.secondary,

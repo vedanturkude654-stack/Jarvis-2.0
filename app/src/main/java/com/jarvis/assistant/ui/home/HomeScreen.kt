@@ -13,15 +13,16 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.R
 import com.jarvis.assistant.routines.JarvisRoutine
@@ -70,11 +72,10 @@ import com.jarvis.assistant.ui.theme.JarvisStatusStyle
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 
 /**
- * Refined minimal Home screen:
- * - Top bar with live background wake-service pill and settings link
- * - Hero animated orb, status line, and fading live transcript
- * - Live multi-step task progress card, one-tap routine chips, quick typed command bar & Talk/Stop dock
- * - Preserves hidden debug row on long-pressing the status line
+ * Non-overlapping vertical Home layout:
+ * 1. Top bar: compact wake status pill, active persona name, settings link
+ * 2. Flexible orb stage: orb scales dynamically with available height (never overlaps dock or keyboard)
+ * 3. Bottom dock: TaskProgressCard / GroundedAnswerPanel / Debug strip + routine chips + command bar + Talk/Stop
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -106,29 +107,29 @@ fun HomeScreen(
     var commandText by remember { mutableStateOf("") }
     var commandExpanded by remember { mutableStateOf(false) }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(bgColor)
             .windowInsetsPadding(WindowInsets.safeDrawing)
+            .imePadding(),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top header: live wake pill (left) + active persona (center) + settings link (right).
+        // 1. Top header bar
         Row(
             modifier = Modifier
-                .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .widthIn(max = 600.dp)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             val wakeLabel = when {
-                !uiState.wakeWordEnabled -> "wake off"
-                uiState.wakeServiceStatus == WakeServiceStatus.RUNNING -> "wake on"
+                !uiState.wakeWordEnabled -> "off"
+                uiState.wakeServiceStatus == WakeServiceStatus.RUNNING -> "listening"
                 uiState.wakeServiceStatus == WakeServiceStatus.STARTING -> "starting"
-                uiState.wakeServiceStatus == WakeServiceStatus.PAUSED -> "wake paused"
-                uiState.wakeServiceStatus == WakeServiceStatus.ERROR -> "wake error"
-                else -> "wake ready"
+                uiState.wakeServiceStatus == WakeServiceStatus.PAUSED -> "paused"
+                uiState.wakeServiceStatus == WakeServiceStatus.ERROR -> "error"
+                else -> "ready"
             }
             val dotAlpha = when {
                 !uiState.wakeWordEnabled -> 0.25f
@@ -146,7 +147,7 @@ fun HomeScreen(
                     .clickable { onToggleWakeWord(!uiState.wakeWordEnabled) }
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -158,7 +159,8 @@ fun HomeScreen(
                     text = wakeLabel,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp,
-                    letterSpacing = 1.6.sp,
+                    letterSpacing = 1.4.sp,
+                    maxLines = 1,
                     color = if (uiState.wakeWordEnabled) palette.foreground else palette.secondary
                 )
             }
@@ -167,10 +169,14 @@ fun HomeScreen(
                 text = uiState.activePersonaDisplayName.lowercase(),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
-                letterSpacing = 2.4.sp,
+                letterSpacing = 2.2.sp,
                 color = palette.secondary,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp)
             )
 
             Box(
@@ -185,136 +191,268 @@ fun HomeScreen(
                 Text(
                     text = stringResource(R.string.settings_link),
                     style = JarvisStatusStyle,
+                    maxLines = 1,
                     color = palette.secondary
                 )
             }
         }
 
-        // Centered orb, status line, and live transcript strip.
-        Column(
+        // 2. Flexible centered orb stage (auto-scales smoothly for small screens & keyboard)
+        BoxWithConstraints(
             modifier = Modifier
-                .align(Alignment.Center)
+                .weight(1f)
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 120.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center
         ) {
-            JarvisOrb(
-                state = uiState.orbState,
-                audioLevel = uiState.audioLevel,
-                dotColor = palette.foreground,
-                persona = uiState.activePersona,
-                personaDisplayName = uiState.activePersonaDisplayName,
-                switchTriggerToken = uiState.personalitySwitchToken,
-                accentModeEnabled = uiState.personaAccentsEnabled,
-                pulseEnabled = uiState.pulseEnabled,
-                orbConfig = orbConfig,
-                contentDescriptionText = stringResource(R.string.cd_jarvis_orb),
-                onClick = onOrbClick,
-                modifier = Modifier
-                    .fillMaxWidth(0.76f)
-                    .aspectRatio(1f)
-            )
+            val orbSize = min(maxWidth * 0.72f, (maxHeight - 96.dp).coerceAtLeast(110.dp))
+                .coerceIn(110.dp, 320.dp)
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                JarvisOrb(
+                    state = uiState.orbState,
+                    audioLevel = uiState.audioLevel,
+                    dotColor = palette.foreground,
+                    persona = uiState.activePersona,
+                    personaDisplayName = uiState.activePersonaDisplayName,
+                    switchTriggerToken = uiState.personalitySwitchToken,
+                    accentModeEnabled = uiState.personaAccentsEnabled,
+                    pulseEnabled = uiState.pulseEnabled,
+                    orbConfig = orbConfig,
+                    contentDescriptionText = stringResource(R.string.cd_jarvis_orb),
+                    onClick = onOrbClick,
+                    modifier = Modifier.size(orbSize)
+                )
 
-            if (orbConfig.showStatusText || uiState.transientError != null || !uiState.hasApiKey) {
-                Box(
-                    modifier = Modifier
-                        .heightIn(min = 44.dp)
-                        .testTag("status_line")
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = onToggleDebug
+                Spacer(modifier = Modifier.height(12.dp))
+
+                if (orbConfig.showStatusText || uiState.transientError != null || !uiState.hasApiKey) {
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 38.dp)
+                            .testTag("status_line")
+                            .combinedClickable(
+                                onClick = {},
+                                onLongClick = onToggleDebug
+                            )
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = uiState.statusText,
+                            style = JarvisStatusStyle,
+                            color = if (uiState.transientError != null || !uiState.hasApiKey) {
+                                palette.foreground
+                            } else {
+                                palette.secondary
+                            },
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = uiState.statusText,
-                        style = JarvisStatusStyle,
-                        color = if (uiState.transientError != null || !uiState.hasApiKey) {
-                            palette.foreground
-                        } else {
-                            palette.secondary
-                        },
-                        textAlign = TextAlign.Center
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 38.dp)
+                            .testTag("status_line")
+                            .combinedClickable(
+                                onClick = {},
+                                onLongClick = onToggleDebug
+                            )
                     )
                 }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 44.dp)
-                        .testTag("status_line")
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = onToggleDebug
-                        )
-                )
+
+                AnimatedVisibility(
+                    visible = maxHeight > 220.dp && (
+                        !uiState.lastUserTranscript.isNullOrBlank() ||
+                            !uiState.lastAssistantTranscript.isNullOrBlank()
+                        ),
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, start = 8.dp, end = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        uiState.lastUserTranscript?.let { line ->
+                            Text(
+                                text = "“$line”",
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.Light,
+                                fontSize = 13.sp,
+                                color = palette.secondary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        uiState.lastAssistantTranscript?.let { reply ->
+                            Text(
+                                text = reply,
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.Light,
+                                fontSize = 14.sp,
+                                color = palette.foreground.copy(alpha = 0.9f),
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Bottom dock (strictly below orb stage — zero overlap)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            AnimatedVisibility(
+                visible = uiState.latestAnswer != null,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                uiState.latestAnswer?.let { answer ->
+                    GroundedAnswerPanel(
+                        answer = answer,
+                        onTapSource = onTapAnswerSource,
+                        onTapSuggestion = onTapAnswerSuggestion,
+                        onDismiss = onDismissAnswer,
+                        modifier = Modifier.heightIn(max = 260.dp)
+                    )
+                }
             }
 
             AnimatedVisibility(
-                visible = !uiState.lastUserTranscript.isNullOrBlank() || !uiState.lastAssistantTranscript.isNullOrBlank(),
+                visible = uiState.debugVisible,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp, start = 12.dp, end = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        .background(palette.background)
+                        .padding(vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    uiState.lastUserTranscript?.let { line ->
-                        Text(
-                            text = "“$line”",
-                            fontFamily = FontFamily.SansSerif,
-                            fontWeight = FontWeight.Light,
-                            fontSize = 13.sp,
-                            color = palette.secondary,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        OrbState.entries.forEach { state ->
+                            val selected = uiState.orbState == state
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("debug_state_${state.name.lowercase()}")
+                                    .clickable { onSelectDebugState(state) }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = state.statusLabel,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    letterSpacing = 1.6.sp,
+                                    color = if (selected) palette.foreground else palette.secondary
+                                )
+                            }
+                        }
                     }
-                    uiState.lastAssistantTranscript?.let { reply ->
-                        Text(
-                            text = reply,
-                            fontFamily = FontFamily.SansSerif,
-                            fontWeight = FontWeight.Light,
-                            fontSize = 14.sp,
-                            color = palette.foreground.copy(alpha = 0.9f),
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
+
+                    Slider(
+                        value = uiState.audioLevel,
+                        onValueChange = onChangeDebugAudio,
+                        valueRange = 0f..1f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = palette.foreground,
+                            activeTrackColor = palette.foreground,
+                            inactiveTrackColor = palette.hairline
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("debug_audio_slider")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .testTag("debug_pulse_toggle")
+                                .clickable(onClick = onTogglePulse)
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (uiState.pulseEnabled) "pulse:on" else "pulse:off",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                letterSpacing = 1.6.sp,
+                                color = palette.foreground
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .testTag("debug_persona_cycle")
+                                .clickable(onClick = onCyclePersona)
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "persona:${uiState.activePersona.label}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                letterSpacing = 1.6.sp,
+                                color = palette.foreground
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .testTag("debug_voice_lock_score")
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "lock:${"%.2f".format(uiState.voiceLockScore)}",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                letterSpacing = 1.4.sp,
+                                color = palette.secondary
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        // Bottom dock: task progress card + quick routines + command bar + Talk/Stop button.
-        AnimatedVisibility(
-            visible = !uiState.debugVisible && uiState.latestAnswer == null,
-            enter = fadeIn() + slideInVertically { it / 3 },
-            exit = fadeOut() + slideOutVertically { it / 3 },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .widthIn(max = 600.dp)
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-        ) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            if (!uiState.debugVisible && uiState.latestAnswer == null) {
                 AnimatedVisibility(
                     visible = uiState.taskProgress != null,
                     enter = fadeIn() + slideInVertically { it / 2 },
-                    exit = fadeOut()
+                    exit = fadeOut() + slideOutVertically { it / 2 }
                 ) {
                     uiState.taskProgress?.let { prog ->
                         TaskProgressCard(
@@ -325,7 +463,6 @@ fun HomeScreen(
                     }
                 }
 
-                // One-tap multi-step routine pills
                 if (routines.isNotEmpty()) {
                     Row(
                         modifier = Modifier
@@ -336,10 +473,10 @@ fun HomeScreen(
                         routines.forEach { routine ->
                             Box(
                                 modifier = Modifier
-                                    .heightIn(min = 36.dp)
+                                    .heightIn(min = 38.dp)
                                     .testTag("home_routine_${routine.id}")
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .border(onePx, palette.hairline, RoundedCornerShape(18.dp))
+                                    .clip(RoundedCornerShape(19.dp))
+                                    .border(onePx, palette.hairline, RoundedCornerShape(19.dp))
                                     .background(palette.background.copy(alpha = 0.72f))
                                     .clickable { onRunRoutine(routine) }
                                     .padding(horizontal = 14.dp, vertical = 8.dp),
@@ -350,14 +487,16 @@ fun HomeScreen(
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 10.sp,
                                     letterSpacing = 1.6.sp,
+                                    maxLines = 1,
                                     color = palette.foreground
                                 )
                             }
                         }
                     }
                 }
+            }
 
-                // Expandable silent command input bar
+            if (!uiState.debugVisible) {
                 AnimatedVisibility(
                     visible = commandExpanded,
                     enter = fadeIn(),
@@ -369,17 +508,19 @@ fun HomeScreen(
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(24.dp))
                             .border(onePx, palette.foreground.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
-                            .background(palette.background.copy(alpha = 0.94f))
+                            .background(palette.background.copy(alpha = 0.96f))
                             .padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(modifier = Modifier.weight(1f)) {
                             if (commandText.isEmpty()) {
                                 Text(
-                                    text = "focus mode, timer 5m, calc 250*1.18...",
+                                    text = "ask anything, research, or run a routine...",
                                     fontFamily = FontFamily.SansSerif,
                                     fontWeight = FontWeight.Light,
                                     fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     color = palette.secondary
                                 )
                             }
@@ -437,7 +578,6 @@ fun HomeScreen(
                     }
                 }
 
-                // Primary control row: type command + Talk/Stop
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -455,17 +595,19 @@ fun HomeScreen(
                         contentAlignment = Alignment.CenterStart
                     ) {
                         Text(
-                            text = if (commandExpanded) "hide command bar" else "type a command...",
+                            text = if (commandExpanded) "hide input" else "ask or command...",
                             fontFamily = FontFamily.SansSerif,
                             fontWeight = FontWeight.Light,
                             fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             color = palette.secondary
                         )
                     }
 
                     Box(
                         modifier = Modifier
-                            .width(120.dp)
+                            .width(116.dp)
                             .heightIn(min = 48.dp)
                             .testTag("talk_button")
                             .clip(RoundedCornerShape(24.dp))
@@ -482,143 +624,6 @@ fun HomeScreen(
                             text = if (isSessionActive) "stop" else "talk",
                             style = JarvisStatusStyle,
                             color = if (isSessionActive) palette.foreground else palette.background
-                        )
-                    }
-                }
-            }
-        }
-
-        // In-app grounded answer overlay (never opens Chrome automatically).
-        AnimatedVisibility(
-            visible = uiState.latestAnswer != null,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .widthIn(max = 560.dp)
-                .padding(horizontal = 16.dp, vertical = 16.dp)
-                .heightIn(max = 360.dp)
-        ) {
-            uiState.latestAnswer?.let { answer ->
-                GroundedAnswerPanel(
-                    answer = answer,
-                    onTapSource = onTapAnswerSource,
-                    onTapSuggestion = onTapAnswerSuggestion,
-                    onDismiss = onDismissAnswer
-                )
-            }
-        }
-
-        // Hidden debug strip toggled by long-pressing the status line.
-        AnimatedVisibility(
-            visible = uiState.debugVisible,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(palette.background)
-                    .padding(vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    OrbState.entries.forEach { state ->
-                        val selected = uiState.orbState == state
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("debug_state_${state.name.lowercase()}")
-                                .clickable { onSelectDebugState(state) }
-                                .padding(horizontal = 8.dp, vertical = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = state.statusLabel,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                letterSpacing = 1.6.sp,
-                                color = if (selected) palette.foreground else palette.secondary
-                            )
-                        }
-                    }
-                }
-
-                Slider(
-                    value = uiState.audioLevel,
-                    onValueChange = onChangeDebugAudio,
-                    valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = palette.foreground,
-                        activeTrackColor = palette.foreground,
-                        inactiveTrackColor = palette.hairline
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("debug_audio_slider")
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("debug_pulse_toggle")
-                            .clickable(onClick = onTogglePulse)
-                            .padding(horizontal = 8.dp, vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (uiState.pulseEnabled) "pulse:on" else "pulse:off",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            letterSpacing = 1.8.sp,
-                            color = palette.foreground
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("debug_persona_cycle")
-                            .clickable(onClick = onCyclePersona)
-                            .padding(horizontal = 8.dp, vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "persona:${uiState.activePersona.label}",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            letterSpacing = 1.8.sp,
-                            color = palette.foreground
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("debug_voice_lock_score")
-                            .padding(horizontal = 8.dp, vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "lock:${"%.2f".format(uiState.voiceLockScore)}",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            letterSpacing = 1.6.sp,
-                            color = palette.secondary
                         )
                     }
                 }

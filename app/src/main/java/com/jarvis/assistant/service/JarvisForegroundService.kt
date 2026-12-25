@@ -28,8 +28,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Foreground microphone service owning background wake-word detection, wake lock renewal,
- * automatic recovery with exponential backoff, audio-busy resume watcher, and quick Talk/Stop
- * notification controls.
+ * automatic recovery with respectful exponential backoff, audio-busy resume watcher, and
+ * Talk/Stop notification controls.
  */
 class JarvisForegroundService : Service() {
 
@@ -40,6 +40,7 @@ class JarvisForegroundService : Service() {
     private var audioResumeWatchJob: Job? = null
 
     @Volatile private var retryCount = 0
+    @Volatile private var isForegrounded = false
 
     override fun onCreate() {
         super.onCreate()
@@ -64,21 +65,19 @@ class JarvisForegroundService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
-            ACTION_RESTART -> {
-                retryCount = 0
-                ServiceLogBuffer.log("service", "manual restart requested")
-                JarvisController.get(this).pauseWakeWord()
-            }
             ACTION_UPDATE_STATUS -> {
                 val text = intent.getStringExtra(EXTRA_STATUS_TEXT)
                     ?: getString(R.string.notification_listening_text)
-                notifyStatus(text)
-                return START_STICKY
+                if (isForegrounded) {
+                    notifyStatus(text)
+                    return START_STICKY
+                }
             }
-            ACTION_START_LISTENING -> {
-                ServiceLogBuffer.log("service", "Talk requested from notification")
-                JarvisController.get(this).startLiveSession()
-                return START_STICKY
+            ACTION_RESTART -> {
+                retryCount = 0
+                retryJob?.cancel()
+                ServiceLogBuffer.log("service", "manual restart requested")
+                JarvisController.get(this).pauseWakeWord()
             }
         }
 
@@ -103,6 +102,7 @@ class JarvisForegroundService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            isForegrounded = true
         } catch (e: Exception) {
             ServiceLogBuffer.setStatus(
                 WakeServiceStatus.ERROR,
@@ -118,19 +118,19 @@ class JarvisForegroundService : Service() {
             handleWakeLoopStopped(reason, shouldRetry)
         }
         JarvisController.get(this).ensureWakeWordRunning()
-        ServiceLogBuffer.setStatus(WakeServiceStatus.RUNNING)
         return START_STICKY
     }
 
     private fun handleWakeLoopStopped(reason: String, shouldRetry: Boolean) {
         if (!shouldRetry) {
             retryCount = 0
+            retryJob?.cancel()
             ServiceLogBuffer.setStatus(WakeServiceStatus.ERROR, reason)
             notifyStatus("paused: $reason")
             return
         }
         val attempt = ++retryCount
-        // Exponential backoff capped at 30 seconds so wake detection recovers cleanly after transient contention.
+        // Exponential backoff capped at 30 seconds so wake detection recovers without thrashing AudioRecord.
         val delayMs = (RETRY_BASE_DELAY_MS * (1L shl (attempt - 1).coerceAtMost(4)))
             .coerceAtMost(MAX_RETRY_DELAY_MS)
         if (attempt > MAX_FAST_RETRIES) {
@@ -146,17 +146,17 @@ class JarvisForegroundService : Service() {
         retryJob = serviceScope.launch {
             delay(delayMs)
             val controller = JarvisController.get(this@JarvisForegroundService)
-            if (controller.preferences.wakeWordEnabled.value) {
+            if (controller.preferences.wakeWordEnabled.value && !controller.isExternalAudioBusy()) {
                 controller.ensureWakeWordRunning()
-            } else {
+            } else if (!controller.preferences.wakeWordEnabled.value) {
                 ServiceLogBuffer.setStatus(WakeServiceStatus.PAUSED, "wake word turned off")
             }
         }
     }
 
     /**
-     * Watches for end of phone calls or paused wake listeners and automatically resumes
-     * offline wake-word detection without requiring the user to reopen Jarvis.
+     * Watches for end of phone calls and resumes wake listening afterward.
+     * Deliberately respects active exponential-backoff retries so it never thrashes AudioRecord.
      */
     private fun startAudioResumeWatcher() {
         audioResumeWatchJob?.cancel()
@@ -170,6 +170,7 @@ class JarvisForegroundService : Service() {
                 if (busy) {
                     if (!wasAudioBusy) {
                         wasAudioBusy = true
+                        retryJob?.cancel()
                         ServiceLogBuffer.setStatus(WakeServiceStatus.PAUSED, "waiting for call/audio to end")
                         notifyStatus("paused during call")
                     }
@@ -178,11 +179,12 @@ class JarvisForegroundService : Service() {
                 if (wasAudioBusy) {
                     wasAudioBusy = false
                     retryCount = 0
+                    retryJob?.cancel()
                     ServiceLogBuffer.log("audio", "call/audio finished; resuming wake listener")
                     notifyStatus(getString(R.string.notification_listening_text))
                     controller.ensureWakeWordRunning()
-                } else if (controller.shouldResumeWakeListener()) {
-                    retryCount = 0
+                } else if (retryJob?.isActive != true && controller.shouldResumeWakeListener()) {
+                    // Only resume when no backoff retry is currently waiting.
                     controller.ensureWakeWordRunning()
                 }
             }
@@ -213,6 +215,7 @@ class JarvisForegroundService : Service() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        isForegrounded = false
         wakeLockRenewJob?.cancel()
         retryJob?.cancel()
         audioResumeWatchJob?.cancel()
@@ -260,17 +263,18 @@ class JarvisForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val talkIntent = Intent(this, JarvisForegroundService::class.java).apply {
-            action = ACTION_START_LISTENING
+        // Use an Activity PendingIntent so Android 12+ always grants clean foreground mic access.
+        val talkIntent = Intent(this, MainActivity::class.java).apply {
+            action = MainActivity.ACTION_START_LISTENING
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
-        val talkPending = PendingIntent.getService(
+        val talkPending = PendingIntent.getActivity(
             this,
             2,
             talkIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // Always include Stop on the persistent notification.
         val stopIntent = Intent(this, JarvisForegroundService::class.java).apply {
             action = ACTION_STOP
         }
@@ -299,14 +303,13 @@ class JarvisForegroundService : Service() {
         private const val NOTIFICATION_ID = 4102
         private const val WAKE_LOCK_TIMEOUT_MS = 15 * 60 * 1000L
         private const val WAKE_LOCK_RENEW_MS = 12 * 60 * 1000L
-        private const val RETRY_BASE_DELAY_MS = 2_000L
+        private const val RETRY_BASE_DELAY_MS = 2_500L
         private const val MAX_RETRY_DELAY_MS = 30_000L
         private const val MAX_FAST_RETRIES = 4
-        private const val AUDIO_WATCH_INTERVAL_MS = 3_500L
+        private const val AUDIO_WATCH_INTERVAL_MS = 4_000L
         const val ACTION_START = "com.jarvis.assistant.ACTION_START"
         const val ACTION_RESTART = "com.jarvis.assistant.ACTION_RESTART"
         const val ACTION_STOP = "com.jarvis.assistant.ACTION_STOP"
-        const val ACTION_START_LISTENING = "com.jarvis.assistant.ACTION_START_LISTENING"
         const val ACTION_UPDATE_STATUS = "com.jarvis.assistant.ACTION_UPDATE_STATUS"
         private const val EXTRA_STATUS_TEXT = "status_text"
         @Volatile private var instance: JarvisForegroundService? = null
@@ -345,7 +348,9 @@ class JarvisForegroundService : Service() {
 
         fun updateStatus(context: Context, text: String, showStop: Boolean = true) {
             val running = instance ?: return
-            running.notifyStatus(text)
+            if (running.isForegrounded) {
+                running.notifyStatus(text)
+            }
         }
     }
 }

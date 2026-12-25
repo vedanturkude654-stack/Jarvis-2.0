@@ -30,26 +30,38 @@ class DeviceToolExecutor(context: Context) {
         val hour = args.get("hour")?.asInt?.coerceIn(0, 23) ?: return err("missing hour")
         val minute = args.get("minute")?.asInt?.coerceIn(0, 59) ?: return err("missing minute")
         val label = args.get("label")?.asString.orEmpty()
-        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+        val silentIntent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
             putExtra(AlarmClock.EXTRA_HOUR, hour)
             putExtra(AlarmClock.EXTRA_MINUTES, minute)
             if (label.isNotBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, label)
             putExtra(AlarmClock.EXTRA_SKIP_UI, true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return startIntent(intent, "alarm_set")
+        return runCatching {
+            appContext.startActivity(silentIntent)
+            ok("alarm_set")
+        }.getOrElse {
+            val fallback = Intent(silentIntent).apply { putExtra(AlarmClock.EXTRA_SKIP_UI, false) }
+            startIntent(fallback, "alarm_opened")
+        }
     }
 
     fun setTimer(args: JsonObject): JsonObject {
         val seconds = args.get("seconds")?.asInt?.coerceAtLeast(1) ?: return err("missing seconds")
         val label = args.get("label")?.asString.orEmpty()
-        val intent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
+        val silentIntent = Intent(AlarmClock.ACTION_SET_TIMER).apply {
             putExtra(AlarmClock.EXTRA_LENGTH, seconds)
             if (label.isNotBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, label)
             putExtra(AlarmClock.EXTRA_SKIP_UI, true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return startIntent(intent, "timer_set")
+        return runCatching {
+            appContext.startActivity(silentIntent)
+            ok("timer_set")
+        }.getOrElse {
+            val fallback = Intent(silentIntent).apply { putExtra(AlarmClock.EXTRA_SKIP_UI, false) }
+            startIntent(fallback, "timer_opened")
+        }
     }
 
     fun openUrl(args: JsonObject): JsonObject {
@@ -344,11 +356,16 @@ class DeviceToolExecutor(context: Context) {
         val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val max = audio.getStreamMaxVolume(stream)
         val target = ((levelPct / 100f) * max).toInt().coerceIn(0, max)
-        runCatching { audio.setStreamVolume(stream, target, 0) }
-            .onFailure { return err("volume_failed") }
-        return JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("level_percent", levelPct)
+        return try {
+            audio.setStreamVolume(stream, target, 0)
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("level_percent", levelPct)
+            }
+        } catch (_: SecurityException) {
+            err("dnd_permission_needed")
+        } catch (_: Exception) {
+            err("volume_failed")
         }
     }
 

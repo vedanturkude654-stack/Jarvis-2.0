@@ -24,7 +24,7 @@ class WakePhrasesTest {
     fun partialWakeMatchingTriggersWithoutWaitingForSilence() {
         assertEquals("hey jarvis", WakePhrases.matchWakePhraseInPartial("hey jarvis", WakeLanguageMode.EN_US))
         assertEquals("activate friday", WakePhrases.matchWakePhraseInPartial("um activate friday", WakeLanguageMode.EN_US))
-        assertEquals("jarvis", WakePhrases.matchWakePhraseInPartial("jarvis", WakeLanguageMode.EN_US))
+        assertNull(WakePhrases.matchWakePhraseInPartial("jarvis", WakeLanguageMode.EN_US))
         assertNull(WakePhrases.matchWakePhraseInPartial("[unk]", WakeLanguageMode.EN_US))
         assertNull(WakePhrases.matchWakePhraseInPartial("random talk", WakeLanguageMode.EN_US))
         assertEquals("jarvis aik", WakePhrases.matchWakePhraseInPartial("jarvis aik", WakeLanguageMode.HINGLISH_MARATHI))
