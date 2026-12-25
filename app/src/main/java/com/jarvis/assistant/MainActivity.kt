@@ -51,6 +51,7 @@ private enum class JarvisScreen {
     PERSONALITIES,
     MEMORY,
     ROUTINES,
+    SETUP_GUIDE,
     VOICE_LOCK,
     ORB_STUDIO,
     SERVICE_LOGS,
@@ -140,6 +141,8 @@ class MainActivity : ComponentActivity() {
                     serviceError = serviceError,
                     serviceLogs = serviceLogs,
                     micGranted = hasMicPermission(),
+                    notifGranted = hasNotifPermission(),
+                    onRequestMicAndNotif = { requestStartupPermissions() },
                     onToggleVisionMode = { enabled ->
                         if (!enabled) {
                             controller.setVisionModeEnabled(false)
@@ -230,6 +233,14 @@ class MainActivity : ComponentActivity() {
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 
+    private fun hasNotifPermission(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+
     companion object {
         const val ACTION_START_LISTENING = "com.jarvis.assistant.ACTION_START_LISTENING"
     }
@@ -251,6 +262,8 @@ private fun JarvisAppContent(
     serviceError: String?,
     serviceLogs: List<com.jarvis.assistant.service.ServiceLogEntry>,
     micGranted: Boolean,
+    notifGranted: Boolean,
+    onRequestMicAndNotif: () -> Unit,
     onToggleVisionMode: (Boolean) -> Unit,
     onRequestScreenShare: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
@@ -259,20 +272,34 @@ private fun JarvisAppContent(
     onRestartService: () -> Unit,
     onStopService: () -> Unit
 ) {
-    var screen by remember { mutableStateOf(JarvisScreen.HOME) }
+    val firstRunPending = remember { !controller.preferences.isSetupGuideCompleted() }
+    var isFirstRunGuide by remember { mutableStateOf(firstRunPending) }
+    var screen by remember {
+        mutableStateOf(if (firstRunPending) JarvisScreen.SETUP_GUIDE else JarvisScreen.HOME)
+    }
+    var guideSubReturn by remember { mutableStateOf(JarvisScreen.SETTINGS) }
 
     BackHandler(enabled = screen != JarvisScreen.HOME) {
         controller.voicePreviewPlayer.stop()
         screen = when (screen) {
+            JarvisScreen.SETUP_GUIDE -> {
+                if (isFirstRunGuide) {
+                    controller.preferences.markSetupGuideCompleted()
+                    isFirstRunGuide = false
+                    JarvisScreen.HOME
+                } else {
+                    JarvisScreen.SETTINGS
+                }
+            }
             JarvisScreen.API_KEY,
+            JarvisScreen.VOICE_LOCK,
+            JarvisScreen.ACCESSIBILITY -> guideSubReturn
             JarvisScreen.VOICE_PICKER,
             JarvisScreen.PERSONALITIES,
             JarvisScreen.MEMORY,
             JarvisScreen.ROUTINES,
-            JarvisScreen.VOICE_LOCK,
             JarvisScreen.ORB_STUDIO,
-            JarvisScreen.SERVICE_LOGS,
-            JarvisScreen.ACCESSIBILITY -> JarvisScreen.SETTINGS
+            JarvisScreen.SERVICE_LOGS -> JarvisScreen.SETTINGS
             JarvisScreen.SETTINGS -> JarvisScreen.HOME
             JarvisScreen.HOME -> JarvisScreen.HOME
         }
@@ -291,7 +318,10 @@ private fun JarvisAppContent(
                 orbConfig = orbConfig,
                 routines = routines,
                 onOrbClick = { controller.onOrbTapped() },
-                onOpenSettings = { screen = JarvisScreen.SETTINGS },
+                onOpenSettings = {
+                    guideSubReturn = JarvisScreen.SETTINGS
+                    screen = JarvisScreen.SETTINGS
+                },
                 onToggleWakeWord = { controller.setWakeWordEnabled(it) },
                 onRunRoutine = { routine -> controller.runRoutine(routine) },
                 onSubmitCommand = { cmd -> controller.submitCommand(cmd) },
@@ -310,15 +340,26 @@ private fun JarvisAppContent(
             JarvisScreen.SETTINGS -> SettingsScreen(
                 uiState = uiState,
                 onBack = { screen = JarvisScreen.HOME },
-                onOpenApiKey = { screen = JarvisScreen.API_KEY },
+                onOpenSetupGuide = {
+                    isFirstRunGuide = false
+                    screen = JarvisScreen.SETUP_GUIDE
+                },
+                onOpenApiKey = {
+                    guideSubReturn = JarvisScreen.SETTINGS
+                    screen = JarvisScreen.API_KEY
+                },
                 onOpenVoicePicker = { screen = JarvisScreen.VOICE_PICKER },
                 onOpenPersonalities = { screen = JarvisScreen.PERSONALITIES },
                 onOpenMemory = { screen = JarvisScreen.MEMORY },
                 onOpenRoutines = { screen = JarvisScreen.ROUTINES },
                 onOpenServiceLogs = { screen = JarvisScreen.SERVICE_LOGS },
                 onToggleWakeWord = { controller.setWakeWordEnabled(it) },
+                onToggleCrowdMode = { controller.setCrowdModeEnabled(it) },
                 onToggleWakeLanguage = { controller.toggleWakeLanguageMode() },
-                onOpenVoiceLock = { screen = JarvisScreen.VOICE_LOCK },
+                onOpenVoiceLock = {
+                    guideSubReturn = JarvisScreen.SETTINGS
+                    screen = JarvisScreen.VOICE_LOCK
+                },
                 onOpenOrbStudio = { screen = JarvisScreen.ORB_STUDIO },
                 onToggleTheme = { controller.setDarkTheme(it) },
                 onTogglePersonaAccents = { controller.setPersonaAccentsEnabled(it) },
@@ -328,9 +369,47 @@ private fun JarvisAppContent(
                 onToggleNotificationReader = { controller.setNotificationReaderEnabled(it) },
                 onToggleOpenSearchInChrome = { controller.setOpenSearchInChrome(it) },
                 onOpenNotificationSettings = onOpenNotificationSettings,
-                onOpenPhoneControl = { screen = JarvisScreen.ACCESSIBILITY },
+                onOpenPhoneControl = {
+                    guideSubReturn = JarvisScreen.SETTINGS
+                    screen = JarvisScreen.ACCESSIBILITY
+                },
                 onTogglePersonaHandoffs = { controller.setPersonaHandoffsEnabled(it) },
                 onOpenBatterySettings = onOpenBatterySettings
+            )
+
+            JarvisScreen.SETUP_GUIDE -> com.jarvis.assistant.ui.settings.SetupGuideScreen(
+                uiState = uiState,
+                micGranted = micGranted,
+                notifGranted = notifGranted,
+                isFirstRun = isFirstRunGuide,
+                onOpenApiKey = {
+                    guideSubReturn = JarvisScreen.SETUP_GUIDE
+                    screen = JarvisScreen.API_KEY
+                },
+                onRequestMicAndNotif = onRequestMicAndNotif,
+                onAllowUnrestrictedBattery = onAllowUnrestrictedBattery,
+                onOpenPhoneControl = {
+                    guideSubReturn = JarvisScreen.SETUP_GUIDE
+                    screen = JarvisScreen.ACCESSIBILITY
+                },
+                onOpenVoiceLock = {
+                    guideSubReturn = JarvisScreen.SETUP_GUIDE
+                    screen = JarvisScreen.VOICE_LOCK
+                },
+                onOpenNotificationSettings = onOpenNotificationSettings,
+                onToggleCrowdMode = { controller.setCrowdModeEnabled(it) },
+                onTryCommand = { cmd ->
+                    controller.preferences.markSetupGuideCompleted()
+                    isFirstRunGuide = false
+                    screen = JarvisScreen.HOME
+                    controller.submitCommand(cmd)
+                },
+                onComplete = {
+                    controller.preferences.markSetupGuideCompleted()
+                    isFirstRunGuide = false
+                    screen = JarvisScreen.HOME
+                },
+                onBack = { screen = JarvisScreen.SETTINGS }
             )
 
             JarvisScreen.API_KEY -> ApiKeyEditorScreen(
@@ -339,7 +418,7 @@ private fun JarvisAppContent(
                 onReadStoredKey = { controller.preferences.getApiKey() },
                 onSave = { controller.saveApiKey(it) },
                 onClear = { controller.clearApiKey() },
-                onBack = { screen = JarvisScreen.SETTINGS }
+                onBack = { screen = guideSubReturn }
             )
 
             JarvisScreen.VOICE_PICKER -> VoicePickerScreen(
@@ -418,7 +497,7 @@ private fun JarvisAppContent(
                 onToggleStrict = { controller.setVoiceLockStrict(it) },
                 onThresholdChange = { controller.setVoiceLockThreshold(it) },
                 onRefreshState = { controller.refreshSystemState() },
-                onBack = { screen = JarvisScreen.SETTINGS }
+                onBack = { screen = guideSubReturn }
             )
 
             JarvisScreen.ORB_STUDIO -> OrbCustomizationScreen(
@@ -449,7 +528,7 @@ private fun JarvisAppContent(
 
             JarvisScreen.ACCESSIBILITY -> AccessibilityExplainerView(
                 accessibilityEnabled = uiState.accessibilityEnabled,
-                onBack = { screen = JarvisScreen.SETTINGS }
+                onBack = { screen = guideSubReturn }
             )
         }
     }

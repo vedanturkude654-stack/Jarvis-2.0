@@ -43,6 +43,7 @@ class GeminiLiveClient(
         voice: VoiceOption,
         systemInstruction: String,
         includeTools: Boolean,
+        crowdMode: Boolean = false,
         listener: GeminiLiveListener
     ) {
         close()
@@ -52,7 +53,7 @@ class GeminiLiveClient(
 
         webSocket = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                val setup = buildSetupPayload(voice, systemInstruction, includeTools)
+                val setup = buildSetupPayload(voice, systemInstruction, includeTools, crowdMode)
                 webSocket.send(gson.toJson(setup))
             }
 
@@ -156,7 +157,8 @@ class GeminiLiveClient(
     private fun buildSetupPayload(
         voice: VoiceOption,
         systemInstruction: String,
-        includeTools: Boolean
+        includeTools: Boolean,
+        crowdMode: Boolean
     ): JsonObject = JsonObject().apply {
         add("setup", JsonObject().apply {
             addProperty("model", LIVE_MODEL)
@@ -178,7 +180,7 @@ class GeminiLiveClient(
             add("realtimeInputConfig", JsonObject().apply {
                 add("automaticActivityDetection", JsonObject().apply {
                     addProperty("disabled", false)
-                    addProperty("silenceDurationMs", 600)
+                    addProperty("silenceDurationMs", if (crowdMode) 950 else 700)
                 })
             })
             add("inputAudioTranscription", JsonObject())

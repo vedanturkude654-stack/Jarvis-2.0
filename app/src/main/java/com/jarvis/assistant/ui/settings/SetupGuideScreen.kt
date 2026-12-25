@@ -1,0 +1,482 @@
+package com.jarvis.assistant.ui.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.jarvis.assistant.service.JarvisUiState
+import com.jarvis.assistant.ui.theme.JarvisStatusStyle
+import com.jarvis.assistant.ui.theme.LocalJarvisPalette
+
+/**
+ * Interactive setup checklist and complete feature guide for new users.
+ * Shows live status of every permission/feature with one-tap setup actions,
+ * crowded-area tuning tips, and example voice prompts for every Jarvis capability.
+ */
+@Composable
+fun SetupGuideScreen(
+    uiState: JarvisUiState,
+    micGranted: Boolean,
+    notifGranted: Boolean,
+    isFirstRun: Boolean,
+    onOpenApiKey: () -> Unit,
+    onRequestMicAndNotif: () -> Unit,
+    onAllowUnrestrictedBattery: () -> Unit,
+    onOpenPhoneControl: () -> Unit,
+    onOpenVoiceLock: () -> Unit,
+    onOpenNotificationSettings: () -> Unit,
+    onToggleCrowdMode: (Boolean) -> Unit,
+    onTryCommand: (String) -> Unit,
+    onComplete: () -> Unit,
+    onBack: () -> Unit
+) {
+    val palette = LocalJarvisPalette.current
+    val onePx = with(LocalDensity.current) { 1.toDp() }
+
+    val requiredDone = listOf(
+        uiState.hasApiKey,
+        micGranted,
+        notifGranted,
+        uiState.batteryUnrestricted,
+        uiState.accessibilityEnabled,
+        uiState.voiceLockEnrolled
+    ).count { it }
+    val totalChecklist = 6
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
+                .weight(1f)
+        ) {
+            SettingsHeader(
+                title = if (isFirstRun) "welcome" else "setup & guide",
+                onBack = if (isFirstRun) onComplete else onBack
+            )
+            HairlineDivider()
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 24.dp)
+            ) {
+                // Intro & Live readiness meter
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "set up jarvis once so wake word, autonomous tasks, in-app research, and crowded-area filtering all work smoothly.",
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Light,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        color = palette.foreground
+                    )
+                    Text(
+                        text = "$requiredDone of $totalChecklist recommended steps ready",
+                        style = JarvisStatusStyle,
+                        color = palette.secondary
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .clip(RoundedCornerShape(1.dp))
+                            .background(palette.hairline)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth((requiredDone.toFloat() / totalChecklist).coerceIn(0.05f, 1f))
+                                .height(2.dp)
+                                .background(palette.foreground)
+                        )
+                    }
+                }
+
+                HairlineDivider()
+                SectionLabel("1. interactive setup")
+
+                SetupStepRow(
+                    title = "gemini api key",
+                    tag = "required",
+                    detail = "Powers live voice, autonomous multi-step tasks, and live research right inside Jarvis (encrypted on device).",
+                    done = uiState.hasApiKey,
+                    actionLabel = if (uiState.hasApiKey) "edit" else "add key",
+                    onClick = onOpenApiKey
+                )
+                HairlineDivider()
+
+                SetupStepRow(
+                    title = "microphone permission",
+                    tag = "required",
+                    detail = "Needed for hands-free \"Hey Jarvis\" detection and live voice conversations.",
+                    done = micGranted,
+                    actionLabel = if (micGranted) "granted" else "allow",
+                    onClick = onRequestMicAndNotif
+                )
+                HairlineDivider()
+
+                SetupStepRow(
+                    title = "notifications",
+                    tag = "recommended",
+                    detail = "Shows the background listening bar with one-tap Talk and Stop buttons.",
+                    done = notifGranted,
+                    actionLabel = if (notifGranted) "granted" else "allow",
+                    onClick = onRequestMicAndNotif
+                )
+                HairlineDivider()
+
+                SetupStepRow(
+                    title = "unrestricted battery",
+                    tag = "recommended",
+                    detail = "Stops Android 12+ from putting background wake listening to sleep when your screen is off.",
+                    done = uiState.batteryUnrestricted,
+                    actionLabel = if (uiState.batteryUnrestricted) "done" else "enable",
+                    onClick = onAllowUnrestrictedBattery
+                )
+                HairlineDivider()
+
+                SetupStepRow(
+                    title = "phone control (accessibility)",
+                    tag = "for complex tasks",
+                    detail = "Lets Jarvis complete multi-step actions inside other apps from a single prompt (never touches banking/passwords).",
+                    done = uiState.accessibilityEnabled,
+                    actionLabel = if (uiState.accessibilityEnabled) "on" else "turn on",
+                    onClick = onOpenPhoneControl
+                )
+                HairlineDivider()
+
+                SetupStepRow(
+                    title = "voice lock",
+                    tag = "best for crowds",
+                    detail = "Enrolls your voiceprint so strangers or TV audio won't trigger Jarvis or switch personas in crowded places.",
+                    done = uiState.voiceLockEnrolled,
+                    actionLabel = if (uiState.voiceLockEnrolled) "enrolled" else "enroll",
+                    onClick = onOpenVoiceLock
+                )
+                HairlineDivider()
+
+                SetupStepRow(
+                    title = "notification reader",
+                    tag = "optional",
+                    detail = "Lets Morning and Driving routines read unread alerts when you ask.",
+                    done = uiState.notificationListenerEnabled,
+                    actionLabel = if (uiState.notificationListenerEnabled) "on" else "open",
+                    onClick = onOpenNotificationSettings
+                )
+                HairlineDivider()
+
+                // Inline Crowd Filter toggle
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "crowd noise filter",
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 16.sp,
+                            color = palette.foreground
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "Cuts wind/traffic rumble, disables gain boost on background chatter, and applies an adaptive speech gate for noisy areas.",
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Light,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            color = palette.secondary
+                        )
+                    }
+                    MonochromeSwitch(
+                        checked = uiState.crowdModeEnabled,
+                        onCheckedChange = onToggleCrowdMode,
+                        testTag = "guide_crowd_mode_switch",
+                        contentDescriptionText = "Crowd noise filter"
+                    )
+                }
+
+                HairlineDivider()
+                SectionLabel("2. using jarvis in crowded areas")
+
+                GuideParagraph(
+                    heading = "Noise-ready activation",
+                    body = "• Keep \"crowd noise filter\" ON (enabled by default).\n" +
+                        "• Enroll Voice Lock so nearby voices don't trigger Jarvis.\n" +
+                        "• In very loud traffic or markets, swipe down and tap the Jarvis Quick Settings tile (or tap Talk / use \"ask or command...\" silent typing).\n" +
+                        "• Speak clearly ~20–30 cm from your phone's bottom mic, or wear earphones/Bluetooth buds for best accuracy."
+                )
+                HairlineDivider()
+
+                SectionLabel("3. background voice activation")
+                GuideParagraph(
+                    heading = "Wake phrases & shortcuts",
+                    body = "• Say \"Hey Jarvis\" or \"Ok Jarvis\" (or \"Are Jarvis\" / \"Jarvis aik\" in hinglish+marathi wake pack).\n" +
+                        "• Say \"Activate Friday\" or \"Send Maya\" to switch persona (requires enrolled Voice Lock).\n" +
+                        "• Add the Jarvis Quick Settings tile: swipe down twice → Edit → drag Jarvis into your tiles.\n" +
+                        "• Wake listening pauses automatically during phone calls and resumes when the call ends.\n" +
+                        "• If you reboot your phone, open the notification banner once if Android pauses mic auto-start."
+                )
+                HairlineDivider()
+
+                SectionLabel("4. complete complex work in one prompt")
+                GuideParagraph(
+                    heading = "Autonomous multi-step goals",
+                    body = "Give the FULL goal in one sentence. Jarvis runs all steps end-to-end with live progress — no need to guide him step by step:\n" +
+                        "• \"Mute ring, turn off flashlight, and start a 10 minute timer\"\n" +
+                        "• \"Open YouTube and play lo-fi study music\"\n" +
+                        "• \"Draft a WhatsApp to Mom saying I'll be late\"\n" +
+                        "• \"Navigate to Pune Station by car\"\n" +
+                        "Say \"stop\", \"cancel\", or \"bas karo\" anytime to abort."
+                )
+                HairlineDivider()
+
+                SectionLabel("5. all replies & research inside jarvis")
+                GuideParagraph(
+                    heading = "Like Gemini & ChatGPT",
+                    body = "Ask any question by voice or tap \"ask or command...\" to type. Jarvis runs live Gemini + Google Search grounding with clickable citations and follow-up chips right inside the app — Chrome never opens automatically."
+                )
+                HairlineDivider()
+
+                SectionLabel("6. try a quick example")
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "check phone status" to "Check battery, network & volumes",
+                        "focus mode" to "Run Focus routine (mute, dim, 25m timer)",
+                        "calculate 1450 * 1.18" to "Instant offline math calculator",
+                        "What are the latest AI breakthroughs today?" to "Test live in-app research"
+                    ).forEach { (cmd, desc) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(onePx, palette.hairline, RoundedCornerShape(12.dp))
+                                .clickable { onTryCommand(cmd) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text(
+                                    text = cmd,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontWeight = FontWeight.Normal,
+                                    fontSize = 13.sp,
+                                    color = palette.foreground
+                                )
+                                Text(
+                                    text = desc,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontWeight = FontWeight.Light,
+                                    fontSize = 11.sp,
+                                    color = palette.secondary
+                                )
+                            }
+                            Text(
+                                text = "try",
+                                style = JarvisStatusStyle,
+                                color = palette.foreground
+                            )
+                        }
+                    }
+                }
+                HairlineDivider()
+
+                SectionLabel("7. safety rules")
+                GuideParagraph(
+                    heading = "Always protected",
+                    body = "Jarvis never opens banking, UPI, wallet, authenticator, or password apps, never types passwords/PINs/OTPs, and always asks before sending messages, posting, buying, paying, deleting, or calling unknown numbers."
+                )
+            }
+
+            HairlineDivider()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 50.dp)
+                        .testTag("setup_guide_done_button")
+                        .clip(RoundedCornerShape(25.dp))
+                        .background(palette.foreground)
+                        .clickable(onClick = onComplete),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (isFirstRun) "start using jarvis" else "done",
+                        style = JarvisStatusStyle,
+                        color = palette.background
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    val palette = LocalJarvisPalette.current
+    Text(
+        text = text,
+        style = JarvisStatusStyle,
+        color = palette.secondary,
+        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 6.dp)
+    )
+}
+
+@Composable
+private fun SetupStepRow(
+    title: String,
+    tag: String,
+    detail: String,
+    done: Boolean,
+    actionLabel: String,
+    onClick: () -> Unit
+) {
+    val palette = LocalJarvisPalette.current
+    val onePx = with(LocalDensity.current) { 1.toDp() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 13.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = if (done) "✓" else "·",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 13.sp,
+                    color = if (done) palette.foreground else palette.secondary
+                )
+                Text(
+                    text = title,
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 15.sp,
+                    color = palette.foreground
+                )
+                Text(
+                    text = tag,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp,
+                    letterSpacing = 1.0.sp,
+                    color = palette.secondary
+                )
+            }
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = detail,
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Light,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                color = palette.secondary
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .heightIn(min = 38.dp)
+                .clip(RoundedCornerShape(19.dp))
+                .border(
+                    onePx,
+                    if (done) palette.hairline else palette.foreground,
+                    RoundedCornerShape(19.dp)
+                )
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = actionLabel,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                letterSpacing = 1.3.sp,
+                color = if (done) palette.secondary else palette.foreground
+            )
+        }
+    }
+}
+
+@Composable
+private fun GuideParagraph(heading: String, body: String) {
+    val palette = LocalJarvisPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = heading,
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Normal,
+            fontSize = 15.sp,
+            color = palette.foreground
+        )
+        Text(
+            text = body,
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Light,
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+            color = palette.secondary
+        )
+    }
+}

@@ -14,12 +14,17 @@ android {
 
   defaultConfig {
     applicationId = "com.jarvis.assistant"
-    minSdk = 26
+    minSdk = 31
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "2.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    // Ship native libs only for real Android 12+ phones (drops x86/x86_64 emulator bloat).
+    ndk {
+      abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+    }
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -65,6 +70,21 @@ android {
   }
   androidResources {
     noCompress += listOf("mdl", "fst", "int", "stats", "dubm", "ie", "mat", "conf")
+  }
+  packaging {
+    jniLibs {
+      // Faster cold start & lower RAM via direct mmap on Android 12+.
+      useLegacyPackaging = false
+    }
+    resources {
+      excludes += listOf(
+        "/META-INF/{AL2.0,LGPL2.1}",
+        "/META-INF/LICENSE*",
+        "/META-INF/NOTICE*",
+        "/META-INF/*.version",
+        "/DebugProbesKt.bin"
+      )
+    }
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {

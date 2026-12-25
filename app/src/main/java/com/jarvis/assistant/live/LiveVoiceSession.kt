@@ -71,6 +71,7 @@ class LiveVoiceSession(
     )
 
     private val micRecorder = MicRecorder(
+        crowdModeProvider = { preferences.crowdModeEnabled.value },
         onPcmChunk = { chunk, level ->
             if (!active.get()) return@MicRecorder
             if (setupReady && currentState != OrbState.SPEAKING) {
@@ -192,6 +193,7 @@ class LiveVoiceSession(
             voice = voice,
             systemInstruction = instruction,
             includeTools = true,
+            crowdMode = preferences.crowdModeEnabled.value,
             listener = object : GeminiLiveListener {
                 override fun onSetupComplete() {
                     if (!active.get()) return

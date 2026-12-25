@@ -90,6 +90,12 @@ class JarvisPreferences(context: Context) {
     )
     val openSearchInChrome: StateFlow<Boolean> = _openSearchInChrome.asStateFlow()
 
+    // Enabled by default so high-pass rumble filtering & adaptive noise gating protect users in crowded areas.
+    private val _crowdModeEnabled = MutableStateFlow(
+        plainPrefs.getBoolean(KEY_CROWD_MODE_ENABLED, true)
+    )
+    val crowdModeEnabled: StateFlow<Boolean> = _crowdModeEnabled.asStateFlow()
+
     private val _hasApiKey = MutableStateFlow(hasStoredApiKey())
     val hasApiKey: StateFlow<Boolean> = _hasApiKey.asStateFlow()
 
@@ -205,6 +211,18 @@ class JarvisPreferences(context: Context) {
         _openSearchInChrome.value = enabled
     }
 
+    fun setCrowdModeEnabled(enabled: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_CROWD_MODE_ENABLED, enabled).apply()
+        _crowdModeEnabled.value = enabled
+    }
+
+    fun isSetupGuideCompleted(): Boolean =
+        plainPrefs.getBoolean(KEY_SETUP_GUIDE_COMPLETED, false)
+
+    fun markSetupGuideCompleted() {
+        plainPrefs.edit().putBoolean(KEY_SETUP_GUIDE_COMPLETED, true).apply()
+    }
+
     fun getUserName(): String? =
         plainPrefs.getString(KEY_USER_NAME, null)?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -247,6 +265,8 @@ class JarvisPreferences(context: Context) {
         private const val KEY_VISION_MODE = "vision_mode_enabled"
         private const val KEY_NOTIFICATION_READER = "notification_reader_enabled"
         private const val KEY_OPEN_SEARCH_IN_CHROME = "open_search_in_chrome"
+        private const val KEY_CROWD_MODE_ENABLED = "crowd_mode_enabled"
+        private const val KEY_SETUP_GUIDE_COMPLETED = "setup_guide_completed"
         private const val KEY_USER_NAME = "user_name"
         private const val KEY_LANGUAGE = "language"
         private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"

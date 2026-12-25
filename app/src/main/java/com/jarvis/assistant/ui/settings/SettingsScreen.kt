@@ -35,6 +35,7 @@ import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 fun SettingsScreen(
     uiState: JarvisUiState,
     onBack: () -> Unit,
+    onOpenSetupGuide: () -> Unit,
     onOpenApiKey: () -> Unit,
     onOpenVoicePicker: () -> Unit,
     onOpenPersonalities: () -> Unit,
@@ -42,6 +43,7 @@ fun SettingsScreen(
     onOpenRoutines: () -> Unit,
     onOpenServiceLogs: () -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
+    onToggleCrowdMode: (Boolean) -> Unit,
     onToggleWakeLanguage: () -> Unit,
     onOpenVoiceLock: () -> Unit,
     onOpenOrbStudio: () -> Unit,
@@ -75,6 +77,15 @@ fun SettingsScreen(
             SettingsHeader(title = "settings", onBack = onBack)
             HairlineDivider()
 
+            // 0. New-user setup & complete guide
+            SettingsNavRow(
+                label = "setup & guide",
+                value = "checklist",
+                testTag = "settings_setup_guide_row",
+                onClick = onOpenSetupGuide
+            )
+            HairlineDivider()
+
             // 1. API Key
             SettingsNavRow("api key", uiState.maskedApiKey, "settings_api_key_row", onOpenApiKey)
             HairlineDivider()
@@ -101,13 +112,20 @@ fun SettingsScreen(
             )
             HairlineDivider()
 
-            // 3. Wake Word + language pack
+            // 3. Wake Word + Crowd Noise Filter + language pack
             SettingsSwitchRow(
                 label = "wake word",
                 description = "offline trigger detection",
                 checked = uiState.wakeWordEnabled,
                 onCheckedChange = onToggleWakeWord,
                 testTag = "settings_wake_word_switch"
+            )
+            SettingsSwitchRow(
+                label = "crowd noise filter",
+                description = "cuts wind, traffic & crowd chatter",
+                checked = uiState.crowdModeEnabled,
+                onCheckedChange = onToggleCrowdMode,
+                testTag = "settings_crowd_mode_switch"
             )
             SettingsNavRow(
                 label = "wake pack",

@@ -5,7 +5,11 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import com.google.gson.JsonParser
+import com.jarvis.assistant.audio.AdaptiveNoiseGate
 import com.jarvis.assistant.data.WakeLanguageMode
 import com.jarvis.assistant.data.WakePhrases
 import com.jarvis.assistant.service.ServiceLogBuffer
@@ -13,18 +17,19 @@ import com.jarvis.assistant.voiceauth.SpeakerVoiceLock
 import org.vosk.Model
 import org.vosk.Recognizer
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.sqrt
 
 /**
- * Offline Vosk wake-word engine with:
- * - Safe partial-result detection requiring consecutive confirmation for low false positives
- * - Rolling RMS speech energy check (works for quiet speech, blocks dead-mic noise)
+ * Offline Vosk wake-word engine tuned for both quiet and crowded/noisy environments:
+ * - Hardware NoiseSuppressor + AcousticEchoCanceler (disables AGC in crowd mode)
+ * - Software high-pass filter (~180 Hz) cutting wind, traffic, bus & bass rumble
+ * - Adaptive ambient noise-floor SNR check instead of brittle fixed RMS threshold
+ * - Stricter consecutive partial confirmation (3 reads in crowd mode, 2 normal)
  * - Releases AudioRecord completely BEFORE invoking onWakeDetected to prevent mic contention
- * - Cooldown guard and optional speaker voice verification
  */
 class WakeWordEngine(
     private val context: Context,
     private val languageModeProvider: () -> WakeLanguageMode,
+    private val crowdModeProvider: () -> Boolean = { true },
     private val voiceLock: SpeakerVoiceLock,
     private val onStopped: (reason: String, shouldRetry: Boolean) -> Unit = { _, _ -> },
     private val onWakeDetected: (phrase: String, voiceVerified: Boolean) -> Unit
@@ -32,6 +37,9 @@ class WakeWordEngine(
     private val running = AtomicBoolean(false)
     @Volatile private var model: Model? = null
     @Volatile private var audioRecord: AudioRecord? = null
+    private var echoCanceler: AcousticEchoCanceler? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
+    private var gainControl: AutomaticGainControl? = null
     @Volatile private var lastTriggerAtMs: Long = 0L
     @Volatile private var manualStop = false
     private var workerThread: Thread? = null
@@ -58,7 +66,8 @@ class WakeWordEngine(
             return false
         }
 
-        val recorderResult = createRecorderWithFallback()
+        val crowdMode = crowdModeProvider()
+        val recorderResult = createRecorderWithFallback(crowdMode)
         val recorder = recorderResult.first
         if (recorder == null) {
             running.set(false)
@@ -67,8 +76,12 @@ class WakeWordEngine(
             return false
         }
         audioRecord = recorder
+        attachEffects(recorder.audioSessionId, crowdMode)
         val mode = languageModeProvider()
-        ServiceLogBuffer.log("audio", "AudioRecord initialized (${recorderResult.second}, pack=${mode.label})")
+        ServiceLogBuffer.log(
+            "audio",
+            "AudioRecord ready (${recorderResult.second}, pack=${mode.label}, crowd=$crowdMode)"
+        )
 
         val thread = Thread({
             var recognizer: Recognizer? = null
@@ -77,6 +90,7 @@ class WakeWordEngine(
             var wakePhraseToEmit: String? = null
             var wakeVerifiedToEmit = false
 
+            val noiseGate = AdaptiveNoiseGate(SAMPLE_RATE)
             val ringBuffer = ShortArray(RING_SAMPLES)
             var ringPos = 0
             var silentChunks = 0
@@ -100,13 +114,17 @@ class WakeWordEngine(
                     ServiceLogBuffer.log("audio", stopReason)
                     return@Thread
                 }
-                ServiceLogBuffer.log("wake", "listening for Hey Jarvis (bg thread active)")
+                ServiceLogBuffer.log("wake", "listening for Hey Jarvis (crowdFilter=$crowdMode)")
 
                 val buffer = ShortArray(CHUNK_SAMPLES)
                 while (running.get()) {
                     val read = recorder.read(buffer, 0, buffer.size)
                     if (read > 0) {
-                        val rms = computeRms(buffer, read)
+                        val isCrowd = crowdModeProvider()
+                        // Remove low-frequency wind/traffic/engine rumble before Vosk & voice lock.
+                        val rms = noiseGate.processHighPassInPlace(buffer, read)
+                        noiseGate.updateNoiseFloor(rms)
+
                         rmsWindow[rmsIdx] = rms
                         rmsIdx = (rmsIdx + 1) % RMS_WINDOW_SIZE
                         if (rmsFilled < RMS_WINDOW_SIZE) rmsFilled++
@@ -131,23 +149,32 @@ class WakeWordEngine(
                         }
 
                         val now = System.currentTimeMillis()
+                        val speechBeatsNoise = noiseGate.isSpeechAboveFloor(avgRms, isCrowd)
+                        val requiredStreak = if (isCrowd) CROWD_PARTIAL_STREAK else NORMAL_PARTIAL_STREAK
+
                         val isFinal = recognizer.acceptWaveForm(buffer, read)
                         val detectedPhrase: String? = if (isFinal) {
                             val finalText = parseField(recognizer.result, "text")
                             lastPartialCandidate = null
                             partialStreak = 0
-                            if (WakePhrases.isExactWakePhrase(finalText, mode)) finalText else null
+                            if (WakePhrases.isExactWakePhrase(finalText, mode) &&
+                                (!isCrowd || speechBeatsNoise)
+                            ) {
+                                finalText
+                            } else {
+                                null
+                            }
                         } else {
                             val partialText = parseField(recognizer.partialResult, "partial")
                             val partialMatch = WakePhrases.matchWakePhraseInPartial(partialText, mode)
-                            if (partialMatch != null && avgRms >= MIN_TRIGGER_AVG_RMS) {
+                            if (partialMatch != null && speechBeatsNoise) {
                                 if (lastPartialCandidate == partialMatch) {
                                     partialStreak++
                                 } else {
                                     lastPartialCandidate = partialMatch
                                     partialStreak = 1
                                 }
-                                if (partialStreak >= PARTIAL_REQUIRED_STREAK) {
+                                if (partialStreak >= requiredStreak) {
                                     lastPartialCandidate = null
                                     partialStreak = 0
                                     partialMatch
@@ -168,7 +195,7 @@ class WakeWordEngine(
                             val sourceTag = if (isFinal) "final" else "partial"
                             ServiceLogBuffer.log(
                                 "wake",
-                                "[$sourceTag] heard=\"$detectedPhrase\" avgRms=${"%.0f".format(avgRms)} allowed=$allowed verified=$verified score=${"%.2f".format(voiceLock.lastScore.value)}"
+                                "[$sourceTag] heard=\"$detectedPhrase\" rms=${"%.0f".format(avgRms)} floor=${"%.0f".format(noiseGate.noiseFloorRms)} allowed=$allowed verified=$verified score=${"%.2f".format(voiceLock.lastScore.value)}"
                             )
                             if (allowed) {
                                 lastTriggerAtMs = now
@@ -198,8 +225,6 @@ class WakeWordEngine(
                 shouldRetry = true
                 ServiceLogBuffer.log("error", "$stopReason (${e.message.orEmpty()})")
             } finally {
-                // Close Vosk recognizer and release AudioRecord COMPLETELY before firing callbacks
-                // so LiveVoiceSession/MicRecorder never fight this thread for the microphone.
                 runCatching { recognizer?.close() }
                 releaseRecorderOnly()
                 running.set(false)
@@ -240,14 +265,22 @@ class WakeWordEngine(
 
     fun isRunning(): Boolean = running.get()
 
-    private fun computeRms(samples: ShortArray, count: Int): Double {
-        if (count <= 0) return 0.0
-        var sumSq = 0.0
-        for (i in 0 until count) {
-            val s = samples[i].toDouble()
-            sumSq += s * s
+    private fun attachEffects(sessionId: Int, crowdMode: Boolean) {
+        if (AcousticEchoCanceler.isAvailable()) {
+            echoCanceler = runCatching {
+                AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+            }.getOrNull()
         }
-        return sqrt(sumSq / count)
+        if (NoiseSuppressor.isAvailable()) {
+            noiseSuppressor = runCatching {
+                NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+            }.getOrNull()
+        }
+        if (AutomaticGainControl.isAvailable()) {
+            gainControl = runCatching {
+                AutomaticGainControl.create(sessionId)?.apply { enabled = !crowdMode }
+            }.getOrNull()
+        }
     }
 
     private fun unwrapRing(ring: ShortArray, writePos: Int): ShortArray {
@@ -259,6 +292,12 @@ class WakeWordEngine(
     }
 
     private fun releaseRecorderOnly() {
+        runCatching { echoCanceler?.release() }
+        echoCanceler = null
+        runCatching { noiseSuppressor?.release() }
+        noiseSuppressor = null
+        runCatching { gainControl?.release() }
+        gainControl = null
         runCatching {
             audioRecord?.stop()
             audioRecord?.release()
@@ -274,7 +313,7 @@ class WakeWordEngine(
     }
 
     @SuppressLint("MissingPermission")
-    private fun createRecorderWithFallback(): Pair<AudioRecord?, String> {
+    private fun createRecorderWithFallback(crowdMode: Boolean): Pair<AudioRecord?, String> {
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
@@ -282,10 +321,18 @@ class WakeWordEngine(
         )
         if (minBuf <= 0) return null to "invalid minBufferSize=$minBuf"
         val bufSize = maxOf(minBuf * 2, CHUNK_SAMPLES * 4)
-        val sources = listOf(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION to "VOICE_RECOGNITION",
-            MediaRecorder.AudioSource.MIC to "MIC"
-        )
+        val sources = if (crowdMode) {
+            listOf(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION to "VOICE_COMMUNICATION",
+                MediaRecorder.AudioSource.VOICE_RECOGNITION to "VOICE_RECOGNITION",
+                MediaRecorder.AudioSource.MIC to "MIC"
+            )
+        } else {
+            listOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION to "VOICE_RECOGNITION",
+                MediaRecorder.AudioSource.MIC to "MIC"
+            )
+        }
         for ((source, label) in sources) {
             val candidate = runCatching {
                 AudioRecord(
@@ -312,8 +359,8 @@ class WakeWordEngine(
         private const val RING_SAMPLES = SAMPLE_RATE * 2
         private const val COOLDOWN_MS = 2_500L
         private const val RMS_WINDOW_SIZE = 5 // 500 ms rolling speech window
-        private const val MIN_TRIGGER_AVG_RMS = 35.0
-        private const val PARTIAL_REQUIRED_STREAK = 2 // ~200 ms confirmation
+        private const val NORMAL_PARTIAL_STREAK = 2
+        private const val CROWD_PARTIAL_STREAK = 3
         private const val SILENT_WARN_CHUNKS = 80 // ~8 seconds of dead silence
     }
 }

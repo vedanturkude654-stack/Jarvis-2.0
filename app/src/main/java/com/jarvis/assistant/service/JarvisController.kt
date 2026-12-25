@@ -77,6 +77,7 @@ data class JarvisUiState(
     val notificationListenerEnabled: Boolean = false,
     val notificationReaderEnabled: Boolean = false,
     val openSearchInChrome: Boolean = false,
+    val crowdModeEnabled: Boolean = true,
     val batteryUnrestricted: Boolean = false,
     val pulseEnabled: Boolean = true,
     val debugVisible: Boolean = false,
@@ -151,6 +152,7 @@ class JarvisController private constructor(context: Context) {
     private val wakeWordEngine = WakeWordEngine(
         context = appContext,
         languageModeProvider = { preferences.wakeLanguageMode.value },
+        crowdModeProvider = { preferences.crowdModeEnabled.value },
         voiceLock = speakerVoiceLock,
         onStopped = { reason, shouldRetry ->
             wakeSupervisor?.invoke(reason, shouldRetry)
@@ -251,6 +253,7 @@ class JarvisController private constructor(context: Context) {
             notificationListenerEnabled = JarvisNotificationListenerService.isEnabled(appContext),
             notificationReaderEnabled = preferences.notificationReaderEnabled.value,
             openSearchInChrome = preferences.openSearchInChrome.value,
+            crowdModeEnabled = preferences.crowdModeEnabled.value,
             batteryUnrestricted = isBatteryOptimizationIgnored(),
             memoryCount = memoryStore.memories.value.size,
             memoryLearningEnabled = memoryStore.learningEnabled.value,
@@ -305,6 +308,7 @@ class JarvisController private constructor(context: Context) {
                 visionModeEnabled = preferences.visionModeEnabled.value,
                 notificationReaderEnabled = preferences.notificationReaderEnabled.value,
                 openSearchInChrome = preferences.openSearchInChrome.value,
+                crowdModeEnabled = preferences.crowdModeEnabled.value,
                 batteryUnrestricted = isBatteryOptimizationIgnored(),
                 memoryCount = memoryStore.memories.value.size,
                 memoryLearningEnabled = memoryStore.learningEnabled.value,
@@ -693,6 +697,20 @@ class JarvisController private constructor(context: Context) {
             micMutex.withLock {
                 wakeWordEngine.stopAndRelease()
                 ensureWakeWordRunningLocked()
+            }
+        }
+    }
+
+    fun setCrowdModeEnabled(enabled: Boolean) {
+        preferences.setCrowdModeEnabled(enabled)
+        _uiState.update { it.copy(crowdModeEnabled = enabled) }
+        ServiceLogBuffer.log("audio", "crowd noise filter=${if (enabled) "on" else "off"}")
+        scope.launch {
+            micMutex.withLock {
+                if (activeSession?.isActive() != true && preferences.wakeWordEnabled.value) {
+                    wakeWordEngine.stopAndRelease()
+                    ensureWakeWordRunningLocked()
+                }
             }
         }
     }

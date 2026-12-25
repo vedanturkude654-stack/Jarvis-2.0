@@ -5,13 +5,19 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Process
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 
-/** Captures 16 kHz mono 16-bit PCM in 20 ms (640-byte) chunks with AEC/NS and startup mute. */
+/**
+ * Captures 16 kHz mono 16-bit PCM in 20 ms chunks with hardware AEC/NS,
+ * disables AGC in crowded mode (so background voices aren't boosted),
+ * and runs AdaptiveNoiseGate (high-pass rumble filter + adaptive soft noise gate).
+ */
 class MicRecorder(
+    private val crowdModeProvider: () -> Boolean = { true },
     private val onPcmChunk: (chunk: ByteArray, level: Float) -> Unit,
     private val onError: (String) -> Unit
 ) {
@@ -20,12 +26,16 @@ class MicRecorder(
     @Volatile private var audioRecord: AudioRecord? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
+    private var gainControl: AutomaticGainControl? = null
+    private val noiseGate = AdaptiveNoiseGate(SAMPLE_RATE)
 
     @SuppressLint("MissingPermission")
     fun start(): Boolean {
         if (!running.compareAndSet(false, true)) return true
+        noiseGate.reset()
 
-        val recorder = createRecorderWithFallback()
+        val crowdMode = crowdModeProvider()
+        val recorder = createRecorderWithFallback(crowdMode)
         if (recorder == null) {
             running.set(false)
             onError("mic unavailable")
@@ -33,7 +43,7 @@ class MicRecorder(
         }
 
         audioRecord = recorder
-        attachEffects(recorder.audioSessionId)
+        attachEffects(recorder.audioSessionId, crowdMode)
 
         return try {
             recorder.startRecording()
@@ -52,10 +62,21 @@ class MicRecorder(
                     while (running.get()) {
                         val read = recorder.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
                         if (read > 0) {
-                            val elapsed = System.currentTimeMillis() - startedAtMs
-                            if (elapsed < STARTUP_MUTE_MS) continue
+                            val now = System.currentTimeMillis()
+                            if (now - startedAtMs < STARTUP_MUTE_MS) continue
                             val chunk = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
-                            onPcmChunk(chunk, computeRmsLevel(chunk))
+                            val (filteredRms, gateOpen) = noiseGate.processPcm16Bytes(
+                                pcm = chunk,
+                                length = chunk.size,
+                                nowMs = now,
+                                crowdMode = crowdModeProvider()
+                            )
+                            val level = if (gateOpen) {
+                                ((filteredRms / 32768.0) * 4.5).toFloat().coerceIn(0f, 1f)
+                            } else {
+                                ((filteredRms / 32768.0) * 1.2).toFloat().coerceIn(0f, 0.06f)
+                            }
+                            onPcmChunk(chunk, level)
                         } else if (read < 0) {
                             onError("mic read error")
                             break
@@ -94,7 +115,7 @@ class MicRecorder(
     }
 
     @SuppressLint("MissingPermission")
-    private fun createRecorderWithFallback(): AudioRecord? {
+    private fun createRecorderWithFallback(crowdMode: Boolean): AudioRecord? {
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
@@ -103,10 +124,19 @@ class MicRecorder(
         if (minBuf <= 0) return null
         val bufSize = maxOf(minBuf * 2, CHUNK_BYTES * 8)
 
-        val sources = intArrayOf(
-            MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-            MediaRecorder.AudioSource.MIC
-        )
+        val sources = if (crowdMode) {
+            // VOICE_COMMUNICATION invokes strongest OEM hardware beamforming & dual-mic noise suppression.
+            intArrayOf(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC
+            )
+        } else {
+            intArrayOf(
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                MediaRecorder.AudioSource.MIC
+            )
+        }
         for (source in sources) {
             val candidate = runCatching {
                 AudioRecord(
@@ -125,7 +155,7 @@ class MicRecorder(
         return null
     }
 
-    private fun attachEffects(sessionId: Int) {
+    private fun attachEffects(sessionId: Int, crowdMode: Boolean) {
         if (AcousticEchoCanceler.isAvailable()) {
             echoCanceler = runCatching {
                 AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
@@ -136,6 +166,12 @@ class MicRecorder(
                 NoiseSuppressor.create(sessionId)?.apply { enabled = true }
             }.getOrNull()
         }
+        if (AutomaticGainControl.isAvailable()) {
+            // Disable AGC in crowded mode so Android doesn't amplify distant crowd voices between sentences.
+            gainControl = runCatching {
+                AutomaticGainControl.create(sessionId)?.apply { enabled = !crowdMode }
+            }.getOrNull()
+        }
     }
 
     private fun releaseInternal() {
@@ -143,6 +179,8 @@ class MicRecorder(
         echoCanceler = null
         runCatching { noiseSuppressor?.release() }
         noiseSuppressor = null
+        runCatching { gainControl?.release() }
+        gainControl = null
         runCatching {
             audioRecord?.stop()
             audioRecord?.release()
