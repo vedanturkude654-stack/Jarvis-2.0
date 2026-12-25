@@ -1,0 +1,172 @@
+package com.jarvis.assistant.ui.home
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.jarvis.assistant.planner.StepState
+import com.jarvis.assistant.planner.TaskProgress
+import com.jarvis.assistant.ui.theme.JarvisStatusStyle
+import com.jarvis.assistant.ui.theme.LocalJarvisPalette
+
+/** Compact live step-by-step progress card shown while Jarvis executes a routine or batch command. */
+@Composable
+fun TaskProgressCard(
+    progress: TaskProgress,
+    onCancel: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalJarvisPalette.current
+    val onePx = with(LocalDensity.current) { 1.toDp() }
+    val shape = RoundedCornerShape(14.dp)
+    val animatedFraction by animateFloatAsState(
+        targetValue = progress.fraction,
+        animationSpec = tween(durationMillis = 280),
+        label = "task_progress_fill"
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("task_progress_card")
+            .border(onePx, palette.hairline, shape)
+            .background(palette.background.copy(alpha = 0.94f), shape)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = progress.goal.lowercase(),
+                    style = JarvisStatusStyle,
+                    color = palette.foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val statusLabel = when {
+                    progress.cancelled -> "cancelled"
+                    progress.isRunning -> "step ${progress.completedCount + 1} of ${progress.steps.size}"
+                    else -> progress.summary ?: "done"
+                }
+                Text(
+                    text = statusLabel,
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Light,
+                    fontSize = 12.sp,
+                    color = palette.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 36.dp)
+                    .testTag(if (progress.isRunning) "cancel_task_button" else "dismiss_task_button")
+                    .clickable(onClick = if (progress.isRunning) onCancel else onDismiss)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (progress.isRunning) "cancel" else "done",
+                    style = JarvisStatusStyle,
+                    color = if (progress.isRunning) palette.foreground else palette.secondary
+                )
+            }
+        }
+
+        // Sleek 2dp hairline progress bar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .clip(RoundedCornerShape(1.dp))
+                .background(palette.hairline)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(animatedFraction.coerceAtLeast(if (progress.isRunning) 0.06f else 0f))
+                    .height(2.dp)
+                    .background(palette.foreground)
+            )
+        }
+
+        // Step list (capped cleanly for compact viewport)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            progress.steps.take(6).forEach { step ->
+                val marker = when (step.state) {
+                    StepState.DONE -> "✓"
+                    StepState.RUNNING -> "›"
+                    StepState.FAILED -> "✕"
+                    StepState.SKIPPED -> "–"
+                    StepState.PENDING -> "·"
+                }
+                val color = when (step.state) {
+                    StepState.RUNNING -> palette.foreground
+                    StepState.DONE -> palette.foreground.copy(alpha = 0.78f)
+                    StepState.FAILED -> palette.foreground
+                    StepState.SKIPPED, StepState.PENDING -> palette.secondary
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = marker,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = color
+                    )
+                    Text(
+                        text = step.label,
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = if (step.state == StepState.RUNNING) FontWeight.Normal else FontWeight.Light,
+                        fontSize = 12.sp,
+                        color = color,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!step.detail.isNullOrBlank() && step.state != StepState.PENDING) {
+                        Text(
+                            text = step.detail.lowercase().take(18),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            color = palette.secondary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

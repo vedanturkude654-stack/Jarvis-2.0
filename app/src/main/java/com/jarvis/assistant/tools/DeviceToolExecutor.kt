@@ -4,17 +4,24 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.BatteryManager
 import android.provider.AlarmClock
 import android.provider.ContactsContract
+import android.provider.MediaStore
+import android.provider.Settings
 import android.view.KeyEvent
 import com.google.gson.JsonObject
 import com.jarvis.assistant.planner.SafetyPolicy
+import java.text.DecimalFormat
 
-/** Executes direct Android intents and hardware controls without UI tapping. */
+/** Executes direct Android intents, deep links, status queries, and hardware controls without UI tapping. */
 class DeviceToolExecutor(context: Context) {
 
     private val appContext = context.applicationContext
@@ -114,6 +121,198 @@ class DeviceToolExecutor(context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return startIntent(intent, if (hasCall) "calling" else "dialer_opened")
+    }
+
+    /** Opens WhatsApp chat composer with a pre-filled draft message (never auto-sends). */
+    suspend fun sendWhatsAppMessage(args: JsonObject): JsonObject {
+        val target = args.get("target")?.asString?.trim().orEmpty()
+        val message = args.get("message")?.asString?.trim().orEmpty()
+        if (target.isBlank() || message.isBlank()) return err("missing target or message")
+
+        val isDigits = target.any { it.isDigit() } && target.all { it.isDigit() || it in "+- ()" }
+        val rawNumber = if (isDigits) {
+            target
+        } else {
+            val hasContacts = PermissionProxyActivity.ensurePermission(appContext, Manifest.permission.READ_CONTACTS)
+            if (!hasContacts) return err("contacts_permission_denied")
+            lookupContactNumber(target) ?: return err("contact_not_found")
+        }
+        val cleanPhone = rawNumber.filter { it.isDigit() }
+        if (cleanPhone.length < 7) return err("invalid_phone_number")
+
+        val uri = Uri.parse("https://api.whatsapp.com/send?phone=$cleanPhone&text=${Uri.encode(message)}")
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            setPackage("com.whatsapp")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val opened = runCatching {
+            appContext.startActivity(intent)
+            true
+        }.getOrElse {
+            val fallback = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { appContext.startActivity(fallback); true }.getOrDefault(false)
+        }
+        return if (opened) {
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("status", "whatsapp_draft_opened")
+                addProperty("message", "Draft ready in WhatsApp. Confirm with the user before tapping Send.")
+            }
+        } else {
+            err("whatsapp_not_available")
+        }
+    }
+
+    /** Opens the default SMS composer with recipient and pre-filled message (never auto-sends). */
+    suspend fun sendSms(args: JsonObject): JsonObject {
+        val target = args.get("target")?.asString?.trim().orEmpty()
+        val message = args.get("message")?.asString?.trim().orEmpty()
+        if (target.isBlank() || message.isBlank()) return err("missing target or message")
+
+        val isDigits = target.any { it.isDigit() } && target.all { it.isDigit() || it in "+- ()" }
+        val phoneNumber = if (isDigits) {
+            target.filter { it.isDigit() || it == '+' }
+        } else {
+            val hasContacts = PermissionProxyActivity.ensurePermission(appContext, Manifest.permission.READ_CONTACTS)
+            if (!hasContacts) return err("contacts_permission_denied")
+            lookupContactNumber(target) ?: return err("contact_not_found")
+        }
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(phoneNumber)}")).apply {
+            putExtra("sms_body", message)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return startIntent(intent, "sms_draft_opened")
+    }
+
+    /** Launches Google Maps turn-by-turn navigation directly (falls back to geo: URI). */
+    fun navigateTo(args: JsonObject): JsonObject {
+        val destination = args.get("destination")?.asString?.trim().orEmpty()
+        if (destination.isBlank()) return err("missing destination")
+        val mode = when (args.get("mode")?.asString?.lowercase()?.trim()) {
+            "walk", "walking" -> "w"
+            "bike", "bicycling", "cycle" -> "b"
+            "transit", "bus", "train" -> "r"
+            else -> "d"
+        }
+        val navIntent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("google.navigation:q=${Uri.encode(destination)}&mode=$mode")
+        ).apply {
+            setPackage("com.google.android.apps.maps")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            appContext.startActivity(navIntent)
+            ok("navigation_started")
+        }.getOrElse {
+            val geoIntent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("geo:0,0?q=${Uri.encode(destination)}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startIntent(geoIntent, "map_opened")
+        }
+    }
+
+    /** Searches and plays music/media directly without manual UI tapping. */
+    fun playMediaQuery(args: JsonObject): JsonObject {
+        val query = args.get("query")?.asString?.trim().orEmpty()
+        if (query.isBlank()) return err("missing query")
+        val mediaIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+            putExtra(android.app.SearchManager.QUERY, query)
+            putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            appContext.startActivity(mediaIntent)
+            ok("playing_$query")
+        }.getOrElse {
+            val ytIntent = Intent(Intent.ACTION_SEARCH).apply {
+                setPackage("com.google.android.youtube")
+                putExtra("query", query)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startIntent(ytIntent, "media_search_opened")
+        }
+    }
+
+    /** Opens an Android system settings page directly (wifi, bluetooth, sound, display, battery, dnd, location). */
+    fun openSystemSetting(args: JsonObject): JsonObject {
+        val page = args.get("setting")?.asString?.lowercase()?.trim().orEmpty()
+        val action = when (page) {
+            "wifi", "wi-fi", "internet" -> Settings.ACTION_WIFI_SETTINGS
+            "bluetooth", "bt" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "sound", "volume", "audio" -> Settings.ACTION_SOUND_SETTINGS
+            "display", "brightness", "screen" -> Settings.ACTION_DISPLAY_SETTINGS
+            "battery", "power" -> Settings.ACTION_BATTERY_SAVER_SETTINGS
+            "dnd", "do not disturb", "notifications" -> Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS
+            "location", "gps" -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
+            "airplane", "flight" -> Settings.ACTION_AIRPLANE_MODE_SETTINGS
+            "apps", "applications" -> Settings.ACTION_APPLICATION_SETTINGS
+            "settings", "home" -> Settings.ACTION_SETTINGS
+            else -> return err("unknown_setting")
+        }
+        val intent = Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        return startIntent(intent, "opened_${page}_settings")
+    }
+
+    /** Returns live battery, charging, network, and volume status for smart conditional commands. */
+    fun getDeviceStatus(): JsonObject {
+        val batteryIntent = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+        val batteryPct = if (level >= 0 && scale > 0) (level * 100) / scale else -1
+        val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+
+        val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        fun pct(stream: Int): Int {
+            val max = audio.getStreamMaxVolume(stream).coerceAtLeast(1)
+            return ((audio.getStreamVolume(stream).toFloat() / max) * 100).toInt()
+        }
+
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        val networkType = when {
+            caps == null -> "offline"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            else -> "connected"
+        }
+
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("battery_percent", batteryPct)
+            addProperty("charging", isCharging)
+            addProperty("network", networkType)
+            addProperty("media_volume_percent", pct(AudioManager.STREAM_MUSIC))
+            addProperty("ring_volume_percent", pct(AudioManager.STREAM_RING))
+            addProperty("alarm_volume_percent", pct(AudioManager.STREAM_ALARM))
+        }
+    }
+
+    /** Evaluates arithmetic expressions offline with zero network latency. */
+    fun calculate(args: JsonObject): JsonObject {
+        val expr = args.get("expression")?.asString?.trim().orEmpty()
+        if (expr.isBlank()) return err("missing expression")
+        return SafeMathEvaluator.evaluate(expr).fold(
+            onSuccess = { result ->
+                val fmt = DecimalFormat("#.######")
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("expression", expr)
+                    addProperty("result", fmt.format(result))
+                }
+            },
+            onFailure = { e ->
+                err(e.message ?: "invalid_expression")
+            }
+        )
     }
 
     fun mediaControl(args: JsonObject): JsonObject {

@@ -20,9 +20,14 @@ import com.jarvis.assistant.persona.Persona
 import com.jarvis.assistant.persona.PersonaRouter
 import com.jarvis.assistant.persona.PersonalityProfile
 import com.jarvis.assistant.persona.PersonalityStore
+import com.jarvis.assistant.planner.TaskPlanner
+import com.jarvis.assistant.planner.TaskProgress
+import com.jarvis.assistant.routines.JarvisRoutine
+import com.jarvis.assistant.routines.RoutineStore
 import com.jarvis.assistant.search.GroundedAnswer
 import com.jarvis.assistant.search.PlaceholderGroundedSearchRepository
 import com.jarvis.assistant.search.SafeUrlValidator
+import com.jarvis.assistant.tools.QuickCommandParser
 import com.jarvis.assistant.tools.ToolDispatcher
 import com.jarvis.assistant.ui.orb.OrbPresetStore
 import com.jarvis.assistant.ui.orb.OrbState
@@ -77,20 +82,29 @@ data class JarvisUiState(
     val personalitySwitchToken: Int = 0,
     val memoryCount: Int = 0,
     val memoryLearningEnabled: Boolean = true,
-    val latestAnswer: GroundedAnswer? = null
+    val latestAnswer: GroundedAnswer? = null,
+    val lastUserTranscript: String? = null,
+    val lastAssistantTranscript: String? = null,
+    val taskProgress: TaskProgress? = null,
+    val routineCount: Int = 0,
+    val wakeServiceStatus: WakeServiceStatus = WakeServiceStatus.STOPPED
 )
 
-/** Singleton arbiter owning wake word supervision, mic handoffs, personality profiles, and grounded search state. */
+/** Singleton arbiter owning wake word supervision, mic handoffs, routines, live task progress, and grounded search state. */
 class JarvisController private constructor(context: Context) {
 
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val micMutex = Mutex()
     private var errorClearJob: Job? = null
+    private var transcriptClearJob: Job? = null
+    private var progressClearJob: Job? = null
     @Volatile private var wakeSupervisor: ((reason: String, shouldRetry: Boolean) -> Unit)? = null
 
     val preferences = JarvisPreferences(appContext)
     val personalityStore = PersonalityStore(appContext)
+    val routineStore = RoutineStore(appContext)
+    val taskPlanner = TaskPlanner()
     val memoryStore = com.jarvis.assistant.memory.MemoryStore(
         context = appContext,
         onNameLearned = { name -> preferences.setUserName(name) }
@@ -106,6 +120,8 @@ class JarvisController private constructor(context: Context) {
     private val toolDispatcher = ToolDispatcher(
         context = appContext,
         preferences = preferences,
+        planner = taskPlanner,
+        routineStore = routineStore,
         searchRepository = searchRepository,
         memoryStore = memoryStore,
         onGroundedAnswer = { answer -> _uiState.update { it.copy(latestAnswer = answer) } },
@@ -165,10 +181,34 @@ class JarvisController private constructor(context: Context) {
     val uiState: StateFlow<JarvisUiState> = _uiState.asStateFlow()
 
     init {
-        // Restore remembered personality profile colors/orb/voice on startup.
         val remembered = preferences.activePersona.value
         val profile = personalityStore.profileFor(remembered)
         applyOrbAndVoiceFor(profile)
+
+        scope.launch {
+            taskPlanner.progress.collect { progress ->
+                _uiState.update { it.copy(taskProgress = progress) }
+                if (progress != null && !progress.isRunning) {
+                    progressClearJob?.cancel()
+                    progressClearJob = scope.launch {
+                        delay(PROGRESS_AUTO_CLEAR_MS)
+                        if (taskPlanner.progress.value?.isRunning == false) {
+                            taskPlanner.clearProgress()
+                        }
+                    }
+                }
+            }
+        }
+        scope.launch {
+            routineStore.routines.collect { list ->
+                _uiState.update { it.copy(routineCount = list.size) }
+            }
+        }
+        scope.launch {
+            ServiceLogBuffer.status.collect { st ->
+                _uiState.update { it.copy(wakeServiceStatus = st) }
+            }
+        }
     }
 
     private fun buildInitialState(): JarvisUiState {
@@ -201,6 +241,8 @@ class JarvisController private constructor(context: Context) {
             batteryUnrestricted = isBatteryOptimizationIgnored(),
             memoryCount = memoryStore.memories.value.size,
             memoryLearningEnabled = memoryStore.learningEnabled.value,
+            routineCount = routineStore.routines.value.size,
+            wakeServiceStatus = ServiceLogBuffer.status.value,
             statusText = computeStatusText(OrbState.STANDBY, preferences.hasStoredApiKey(), null)
         )
     }
@@ -208,6 +250,16 @@ class JarvisController private constructor(context: Context) {
     fun attachWakeServiceSupervisor(callback: (reason: String, shouldRetry: Boolean) -> Unit) {
         wakeSupervisor = callback
     }
+
+    fun isExternalAudioBusy(): Boolean = audioRouter.isExternalCallOrAudioBusy()
+
+    fun shouldResumeWakeListener(): Boolean =
+        preferences.wakeWordEnabled.value &&
+            hasMicPermission() &&
+            activeSession?.isActive() != true &&
+            !audioRouter.isExternalCallOrAudioBusy() &&
+            !wakeWordEngine.isRunning() &&
+            ServiceLogBuffer.status.value != WakeServiceStatus.ERROR
 
     fun refreshSystemState() {
         val acc = JarvisAccessibilityService.isEnabled(appContext)
@@ -243,10 +295,106 @@ class JarvisController private constructor(context: Context) {
                 batteryUnrestricted = isBatteryOptimizationIgnored(),
                 memoryCount = memoryStore.memories.value.size,
                 memoryLearningEnabled = memoryStore.learningEnabled.value,
+                routineCount = routineStore.routines.value.size,
+                wakeServiceStatus = ServiceLogBuffer.status.value,
                 statusText = computeStatusText(cur.orbState, hasKey, cur.transientError)
             )
         }
     }
+
+    /** Runs a multi-step routine immediately from a Home pill, Routines screen, or quick command. */
+    fun runRoutine(routine: JarvisRoutine) {
+        scope.launch {
+            progressClearJob?.cancel()
+            updateUserTranscript(routine.name.lowercase())
+            _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "running ${routine.name.lowercase()}") }
+            val outcome = toolDispatcher.runRoutine(routine)
+            val summary = outcome.response.get("summary")?.asString ?: "${routine.name} done"
+            updateAssistantTranscript(summary)
+            _uiState.update { cur ->
+                val restored = if (activeSession?.isActive() == true) cur.orbState else OrbState.STANDBY
+                cur.copy(
+                    orbState = restored,
+                    statusText = summary.lowercase().take(56)
+                )
+            }
+            if (activeSession?.isActive() != true) {
+                delay(2_800)
+                _uiState.update { cur ->
+                    if (cur.orbState == OrbState.STANDBY && cur.transientError == null) {
+                        cur.copy(statusText = computeStatusText(OrbState.STANDBY, cur.hasApiKey, null))
+                    } else cur
+                }
+            }
+        }
+    }
+
+    /**
+     * Executes a silent/typed command from HomeScreen:
+     * 1. Matches a built-in/custom multi-step routine first (zero latency)
+     * 2. Matches common direct device/math/navigation commands (zero latency)
+     * 3. Forwards to the active Gemini Live session, or falls back to in-app search notice
+     */
+    fun submitCommand(rawText: String) {
+        val text = rawText.trim()
+        if (text.isBlank()) return
+        scope.launch {
+            val routine = QuickCommandParser.matchRoutine(text, routineStore)
+            if (routine != null) {
+                runRoutine(routine)
+                return@launch
+            }
+            val parsed = QuickCommandParser.parseDirectCommand(text)
+            if (parsed != null) {
+                updateUserTranscript(text)
+                _uiState.update { it.copy(statusText = parsed.label) }
+                val outcome = toolDispatcher.execute(parsed.tool, parsed.args)
+                val ok = outcome.response.get("ok")?.asBoolean == true
+                val reply = when {
+                    parsed.tool == "calculate" && ok ->
+                        "${parsed.args.get("expression")?.asString} = ${outcome.response.get("result")?.asString}"
+                    parsed.tool == "get_device_status" && ok -> {
+                        val b = outcome.response.get("battery_percent")?.asInt ?: -1
+                        val chg = if (outcome.response.get("charging")?.asBoolean == true) " (charging)" else ""
+                        val net = outcome.response.get("network")?.asString ?: "unknown"
+                        val mv = outcome.response.get("media_volume_percent")?.asInt ?: 0
+                        "battery $b%$chg · $net · media $mv%"
+                    }
+                    ok -> parsed.label
+                    else -> outcome.response.get("error")?.asString ?: "could not run command"
+                }
+                updateAssistantTranscript(reply)
+                _uiState.update { it.copy(statusText = reply.lowercase().take(56)) }
+                return@launch
+            }
+            val live = activeSession
+            if (live != null && live.isActive() && live.sendUserText(text)) {
+                return@launch
+            }
+            updateUserTranscript(text)
+            if (preferences.hasStoredApiKey()) {
+                startLiveSession(initialConfirmLine = null)
+                delay(1_200)
+                if (activeSession?.sendUserText(text) != true) {
+                    runInAppSearch(text)
+                }
+            } else {
+                runInAppSearch(text)
+            }
+        }
+    }
+
+    fun cancelCurrentTask() {
+        toolDispatcher.cancelCurrentTask()
+        showTransientError("task cancelled")
+    }
+
+    fun dismissTaskProgress() {
+        taskPlanner.clearProgress()
+    }
+
+    fun deleteCustomRoutine(idOrName: String): Boolean =
+        routineStore.deleteCustomRoutine(idOrName)
 
     /** Atomically switches active personality, orb style, colors, and voice together. */
     fun applyPersonaAtomically(persona: Persona): PersonalityProfile {
@@ -408,6 +556,8 @@ class JarvisController private constructor(context: Context) {
                     },
                     onAudioLevel = { level -> _uiState.update { it.copy(audioLevel = level) } },
                     onPersonaChanged = { persona -> applyPersonaAtomically(persona) },
+                    onUserTranscript = { text -> updateUserTranscript(text) },
+                    onAssistantTranscript = { text -> updateAssistantTranscript(text) },
                     onTransientError = { msg -> showTransientError(msg) },
                     onSessionEnded = {
                         activeSession = null
@@ -620,6 +770,30 @@ class JarvisController private constructor(context: Context) {
         }
     }
 
+    private fun updateUserTranscript(text: String) {
+        val cleaned = text.trim().take(120)
+        if (cleaned.isEmpty()) return
+        _uiState.update { it.copy(lastUserTranscript = cleaned, lastAssistantTranscript = null) }
+        scheduleTranscriptClear()
+    }
+
+    private fun updateAssistantTranscript(text: String) {
+        val cleaned = text.trim().take(160)
+        if (cleaned.isEmpty()) return
+        _uiState.update { it.copy(lastAssistantTranscript = cleaned) }
+        scheduleTranscriptClear()
+    }
+
+    private fun scheduleTranscriptClear() {
+        transcriptClearJob?.cancel()
+        transcriptClearJob = scope.launch {
+            delay(TRANSCRIPT_AUTO_CLEAR_MS)
+            if (activeSession?.isActive() != true && taskPlanner.progress.value?.isRunning != true) {
+                _uiState.update { it.copy(lastUserTranscript = null, lastAssistantTranscript = null) }
+            }
+        }
+    }
+
     private fun hasMicPermission(): Boolean =
         ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
@@ -636,6 +810,8 @@ class JarvisController private constructor(context: Context) {
 
     companion object {
         private const val ERROR_DISPLAY_MS = 4_500L
+        private const val TRANSCRIPT_AUTO_CLEAR_MS = 9_000L
+        private const val PROGRESS_AUTO_CLEAR_MS = 6_000L
         @Volatile private var instance: JarvisController? = null
 
         fun get(context: Context): JarvisController =

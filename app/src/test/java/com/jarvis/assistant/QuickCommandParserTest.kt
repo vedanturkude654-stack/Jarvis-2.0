@@ -1,0 +1,53 @@
+package com.jarvis.assistant
+
+import com.jarvis.assistant.tools.QuickCommandParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class QuickCommandParserTest {
+
+    @Test
+    fun parsesFlashlightVolumeAndTimer() {
+        val flashOn = QuickCommandParser.parseDirectCommand("turn on flashlight")
+        assertNotNull(flashOn)
+        assertEquals("set_flashlight", flashOn?.tool)
+        assertTrue(flashOn?.args?.get("enabled")?.asBoolean == true)
+
+        val vol = QuickCommandParser.parseDirectCommand("set ring volume to 35%")
+        assertNotNull(vol)
+        assertEquals("set_volume", vol?.tool)
+        assertEquals(35, vol?.args?.get("level")?.asInt)
+        assertEquals("ring", vol?.args?.get("stream")?.asString)
+
+        val timer = QuickCommandParser.parseDirectCommand("timer 5 min")
+        assertNotNull(timer)
+        assertEquals("set_timer", timer?.tool)
+        assertEquals(300, timer?.args?.get("seconds")?.asInt)
+    }
+
+    @Test
+    fun parsesNavigationMediaMathSettingsAndStatus() {
+        val nav = QuickCommandParser.parseDirectCommand("navigate to Pune Station")
+        assertEquals("navigate_to", nav?.tool)
+        assertEquals("Pune Station", nav?.args?.get("destination")?.asString)
+
+        val play = QuickCommandParser.parseDirectCommand("play lofi beats")
+        assertEquals("play_media_query", play?.tool)
+        assertEquals("lofi beats", play?.args?.get("query")?.asString)
+
+        val calc = QuickCommandParser.parseDirectCommand("250 * 1.18")
+        assertEquals("calculate", calc?.tool)
+
+        val setting = QuickCommandParser.parseDirectCommand("open wifi settings")
+        assertEquals("open_system_setting", setting?.tool)
+        assertEquals("wifi", setting?.args?.get("setting")?.asString)
+
+        val battery = QuickCommandParser.parseDirectCommand("check battery")
+        assertEquals("get_device_status", battery?.tool)
+
+        assertNull(QuickCommandParser.parseDirectCommand("tell me a joke about cats"))
+    }
+}

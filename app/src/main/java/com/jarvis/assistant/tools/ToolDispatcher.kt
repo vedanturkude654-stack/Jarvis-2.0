@@ -3,14 +3,20 @@ package com.jarvis.assistant.tools
 import android.content.Context
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.jarvis.assistant.data.JarvisPreferences
 import com.jarvis.assistant.data.VoiceOption
 import com.jarvis.assistant.notifications.JarvisNotificationListenerService
+import com.jarvis.assistant.planner.StepState
 import com.jarvis.assistant.planner.TaskPlanner
+import com.jarvis.assistant.routines.JarvisRoutine
+import com.jarvis.assistant.routines.RoutineStep
+import com.jarvis.assistant.routines.RoutineStore
 import com.jarvis.assistant.search.GroundedAnswer
 import com.jarvis.assistant.search.GroundedSearchRepository
 import com.jarvis.assistant.search.PlaceholderGroundedSearchRepository
 import com.jarvis.assistant.service.ServiceLogBuffer
+import kotlinx.coroutines.delay
 
 data class ToolOutcome(
     val response: JsonObject,
@@ -18,11 +24,12 @@ data class ToolOutcome(
     val shouldCloseSession: Boolean = false
 )
 
-/** Routes all Gemini Live tool calls to device, search, screen, planner, notification, or voice handlers. */
+/** Routes all Gemini Live tool calls to device shortcuts, batch plans, routines, search, screen, memory, or voice handlers. */
 class ToolDispatcher(
     private val context: Context,
     private val preferences: JarvisPreferences,
-    private val planner: TaskPlanner = TaskPlanner(),
+    val planner: TaskPlanner = TaskPlanner(),
+    private val routineStore: RoutineStore? = null,
     private val searchRepository: GroundedSearchRepository = PlaceholderGroundedSearchRepository(),
     private val memoryStore: com.jarvis.assistant.memory.MemoryStore? = null,
     private val onGroundedAnswer: (GroundedAnswer) -> Unit = {},
@@ -41,8 +48,28 @@ class ToolDispatcher(
 
     suspend fun execute(name: String, args: JsonObject): ToolOutcome {
         ServiceLogBuffer.log("tool", "call $name")
+        return executeInternal(name, args, allowNestedBatch = true)
+    }
+
+    private suspend fun executeInternal(
+        name: String,
+        args: JsonObject,
+        allowNestedBatch: Boolean
+    ): ToolOutcome {
         return when (name) {
+            "run_command_batch" -> if (allowNestedBatch) handleRunBatch(args) else errOutcome("nested_batch_blocked")
+            "run_routine" -> if (allowNestedBatch) handleRunRoutine(args) else errOutcome("nested_routine_blocked")
+            "save_routine" -> handleSaveRoutine(args)
+            "list_routines" -> handleListRoutines()
+            "delete_routine" -> handleDeleteRoutine(args)
             "answer_with_search" -> handleGroundedSearch(args)
+            "calculate" -> ToolOutcome(deviceExecutor.calculate(args))
+            "get_device_status" -> ToolOutcome(deviceExecutor.getDeviceStatus())
+            "send_whatsapp_message" -> ToolOutcome(deviceExecutor.sendWhatsAppMessage(args))
+            "send_sms" -> ToolOutcome(deviceExecutor.sendSms(args))
+            "navigate_to" -> ToolOutcome(deviceExecutor.navigateTo(args))
+            "play_media_query" -> ToolOutcome(deviceExecutor.playMediaQuery(args))
+            "open_system_setting" -> ToolOutcome(deviceExecutor.openSystemSetting(args))
             "set_alarm" -> ToolOutcome(deviceExecutor.setAlarm(args))
             "set_timer" -> ToolOutcome(deviceExecutor.setTimer(args))
             "open_url" -> ToolOutcome(deviceExecutor.openUrl(args))
@@ -77,6 +104,172 @@ class ToolDispatcher(
                 addProperty("message", "Ask the user to repeat clearly. Do not open a browser.")
             })
         }
+    }
+
+    /** Executes a JarvisRoutine directly (from UI pill tap or voice tool call) with live step progress. */
+    suspend fun runRoutine(routine: JarvisRoutine): ToolOutcome {
+        val steps = routine.steps.take(MAX_BATCH_STEPS)
+        if (steps.isEmpty()) return errOutcome("routine_empty")
+        planner.beginPlan(routine.name, steps.map { it.label })
+        ServiceLogBuffer.log("routine", "running '${routine.name}' (${steps.size} steps)")
+
+        val results = JsonArray()
+        var succeeded = 0
+        var failed = 0
+
+        for ((index, step) in steps.withIndex()) {
+            if (planner.isCancelled()) {
+                planner.cancel()
+                break
+            }
+            planner.updateStep(index, StepState.RUNNING)
+            val parsedArgs = parseArgsObject(step.argsJson)
+            val outcome = executeInternal(step.tool, parsedArgs, allowNestedBatch = false)
+            val ok = outcome.response.get("ok")?.asBoolean == true
+            if (ok) {
+                succeeded++
+                val detail = outcome.response.get("status")?.asString
+                    ?: outcome.response.get("result")?.asString
+                    ?: "done"
+                planner.updateStep(index, StepState.DONE, detail)
+            } else {
+                failed++
+                val err = outcome.response.get("error")?.asString ?: "failed"
+                planner.updateStep(index, StepState.FAILED, err)
+            }
+            results.add(JsonObject().apply {
+                addProperty("step", step.label)
+                addProperty("tool", step.tool)
+                addProperty("ok", ok)
+                add("output", outcome.response)
+            })
+            if (index < steps.lastIndex) delay(STEP_PACE_MS)
+        }
+
+        val cancelled = planner.isCancelled()
+        val summary = when {
+            cancelled -> "${routine.name} cancelled"
+            failed == 0 -> "${routine.name} complete ($succeeded/${steps.size})"
+            else -> "${routine.name}: $succeeded done, $failed skipped/failed"
+        }
+        if (!cancelled) {
+            planner.finishPlan(summary)
+        }
+        ServiceLogBuffer.log("routine", summary)
+        return ToolOutcome(JsonObject().apply {
+            addProperty("ok", !cancelled && succeeded > 0)
+            addProperty("routine", routine.name)
+            addProperty("summary", summary)
+            addProperty("succeeded", succeeded)
+            addProperty("failed", failed)
+            add("results", results)
+        })
+    }
+
+    private suspend fun handleRunBatch(args: JsonObject): ToolOutcome {
+        val goal = args.get("goal")?.asString?.trim()?.ifEmpty { "multi-step task" } ?: "multi-step task"
+        val stepsArr = args.getAsJsonArray("steps")
+            ?: return errOutcome("missing_steps")
+        val parsedSteps = stepsArr.take(MAX_BATCH_STEPS).mapNotNull { el ->
+            runCatching {
+                val obj = el.asJsonObject
+                val tool = obj.get("tool")?.asString?.trim().orEmpty()
+                if (tool.isBlank()) return@runCatching null
+                val label = obj.get("label")?.asString?.trim()?.ifEmpty { tool } ?: tool
+                val argsStr = obj.get("args_json")?.asString?.trim()?.ifEmpty { "{}" } ?: "{}"
+                RoutineStep(label = label, tool = tool, argsJson = argsStr)
+            }.getOrNull()
+        }
+        if (parsedSteps.isEmpty()) return errOutcome("no_valid_steps")
+
+        val tempRoutine = JarvisRoutine(
+            id = "batch_${System.currentTimeMillis()}",
+            name = goal,
+            description = "${parsedSteps.size} steps",
+            triggers = emptyList(),
+            steps = parsedSteps,
+            isBuiltIn = false
+        )
+        return runRoutine(tempRoutine)
+    }
+
+    private suspend fun handleRunRoutine(args: JsonObject): ToolOutcome {
+        val store = routineStore ?: return errOutcome("routines_unavailable")
+        val name = args.get("name")?.asString?.trim().orEmpty()
+        if (name.isBlank()) return errOutcome("missing_routine_name")
+        val routine = store.findMatch(name) ?: return JsonObject().apply {
+            addProperty("ok", false)
+            addProperty("error", "routine_not_found")
+            addProperty("available", store.routines.value.joinToString(", ") { it.name })
+        }.let(::ToolOutcome)
+        return runRoutine(routine)
+    }
+
+    private fun handleSaveRoutine(args: JsonObject): ToolOutcome {
+        val store = routineStore ?: return errOutcome("routines_unavailable")
+        val name = args.get("name")?.asString?.trim().orEmpty()
+        val description = args.get("description")?.asString?.trim().orEmpty()
+        val triggers = args.getAsJsonArray("triggers")
+            ?.mapNotNull { it.asString?.trim()?.takeIf(String::isNotEmpty) }
+            ?: listOf(name.lowercase())
+        val steps = args.getAsJsonArray("steps")?.take(MAX_BATCH_STEPS)?.mapNotNull { el ->
+            runCatching {
+                val obj = el.asJsonObject
+                val tool = obj.get("tool")?.asString?.trim().orEmpty()
+                if (tool.isBlank() || tool == "run_routine" || tool == "run_command_batch") return@runCatching null
+                val label = obj.get("label")?.asString?.trim()?.ifEmpty { tool } ?: tool
+                val argsStr = obj.get("args_json")?.asString?.trim()?.ifEmpty { "{}" } ?: "{}"
+                RoutineStep(label = label, tool = tool, argsJson = argsStr)
+            }.getOrNull()
+        }.orEmpty()
+
+        val routine = JarvisRoutine(
+            id = name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_'),
+            name = name,
+            description = description.ifEmpty { "${steps.size} steps" },
+            triggers = triggers,
+            steps = steps,
+            isBuiltIn = false
+        )
+        val saved = store.saveCustomRoutine(routine)
+        return ToolOutcome(JsonObject().apply {
+            addProperty("ok", saved)
+            if (saved) {
+                addProperty("saved_routine", name)
+                addProperty("step_count", steps.size)
+            } else {
+                addProperty("error", "could_not_save_routine")
+            }
+        })
+    }
+
+    private fun handleListRoutines(): ToolOutcome {
+        val store = routineStore ?: return errOutcome("routines_unavailable")
+        val arr = JsonArray()
+        store.routines.value.forEach { r ->
+            arr.add(JsonObject().apply {
+                addProperty("id", r.id)
+                addProperty("name", r.name)
+                addProperty("description", r.description)
+                addProperty("built_in", r.isBuiltIn)
+                addProperty("steps", r.steps.size)
+                addProperty("triggers", r.triggers.joinToString(", "))
+            })
+        }
+        return ToolOutcome(JsonObject().apply {
+            addProperty("ok", true)
+            add("routines", arr)
+        })
+    }
+
+    private fun handleDeleteRoutine(args: JsonObject): ToolOutcome {
+        val store = routineStore ?: return errOutcome("routines_unavailable")
+        val name = args.get("name")?.asString?.trim().orEmpty()
+        val deleted = store.deleteCustomRoutine(name)
+        return ToolOutcome(JsonObject().apply {
+            addProperty("ok", deleted)
+            if (!deleted) addProperty("error", "routine_not_found_or_builtin")
+        })
     }
 
     private suspend fun handleGroundedSearch(args: JsonObject): ToolOutcome {
@@ -266,5 +459,18 @@ class ToolDispatcher(
             addProperty("ok", true)
             addProperty("removed_count", removed)
         })
+    }
+
+    private fun parseArgsObject(raw: String): JsonObject =
+        runCatching { JsonParser.parseString(raw).asJsonObject }.getOrDefault(JsonObject())
+
+    private fun errOutcome(code: String): ToolOutcome = ToolOutcome(JsonObject().apply {
+        addProperty("ok", false)
+        addProperty("error", code)
+    })
+
+    companion object {
+        private const val MAX_BATCH_STEPS = 12
+        private const val STEP_PACE_MS = 220L
     }
 }

@@ -13,8 +13,15 @@ import com.jarvis.assistant.voiceauth.SpeakerVoiceLock
 import org.vosk.Model
 import org.vosk.Recognizer
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
 
-/** Offline Vosk wake-word engine with AudioRecord diagnostics, cooldown guard, and voice verification. */
+/**
+ * Offline Vosk wake-word engine with:
+ * - Fast partial-result wake detection (no waiting for trailing silence)
+ * - RMS audio energy gating to curb background noise false triggers
+ * - Silent/stolen microphone diagnostics
+ * - Cooldown guard and optional speaker voice verification
+ */
 class WakeWordEngine(
     private val context: Context,
     private val languageModeProvider: () -> WakeLanguageMode,
@@ -69,6 +76,12 @@ class WakeWordEngine(
             var shouldRetry = false
             val ringBuffer = ShortArray(RING_SAMPLES)
             var ringPos = 0
+            var silentChunks = 0
+            var silentWarningLogged = false
+            var lastPartialCandidate: String? = null
+            var lastPartialSeenAtMs = 0L
+            var peakRmsRecent = 0.0
+
             try {
                 recognizer = Recognizer(
                     loadedModel,
@@ -82,39 +95,88 @@ class WakeWordEngine(
                     ServiceLogBuffer.log("audio", stopReason)
                     return@Thread
                 }
-                ServiceLogBuffer.log("wake", "listening for Hey Jarvis (bg thread active)")
+                ServiceLogBuffer.log("wake", "listening for Hey Jarvis (partial+final active)")
 
                 val buffer = ShortArray(CHUNK_SAMPLES)
                 while (running.get()) {
                     val read = recorder.read(buffer, 0, buffer.size)
                     if (read > 0) {
+                        val rms = computeRms(buffer, read)
+                        if (rms > peakRmsRecent) {
+                            peakRmsRecent = rms
+                        } else {
+                            peakRmsRecent *= 0.88
+                        }
+
+                        if (rms < 1.0) {
+                            silentChunks++
+                            if (silentChunks >= SILENT_WARN_CHUNKS && !silentWarningLogged) {
+                                silentWarningLogged = true
+                                ServiceLogBuffer.log("audio", "mic stream is silent (another app may hold mic)")
+                            }
+                        } else {
+                            silentChunks = 0
+                            silentWarningLogged = false
+                        }
+
                         for (i in 0 until read) {
                             ringBuffer[ringPos] = buffer[i]
                             ringPos = (ringPos + 1) % RING_SAMPLES
                         }
+
+                        val now = System.currentTimeMillis()
                         val isFinal = recognizer.acceptWaveForm(buffer, read)
-                        if (isFinal) {
-                            val text = parseFinalText(recognizer.result)
-                            val now = System.currentTimeMillis()
-                            if (WakePhrases.isExactWakePhrase(text, mode) &&
-                                now - lastTriggerAtMs >= COOLDOWN_MS
-                            ) {
-                                val ordered = unwrapRing(ringBuffer, ringPos)
-                                val allowed = voiceLock.verify(ordered)
-                                val verified = voiceLock.isLastVoiceVerified()
-                                ServiceLogBuffer.log(
-                                    "wake",
-                                    "heard=\"$text\" allowed=$allowed verified=$verified score=${"%.2f".format(voiceLock.lastScore.value)}"
-                                )
-                                if (allowed) {
-                                    lastTriggerAtMs = now
-                                    stopReason = "wake_triggered"
-                                    running.set(false)
-                                    onWakeDetected(text, verified)
-                                    break
+                        val detectedPhrase: String? = if (isFinal) {
+                            val finalText = parseField(recognizer.result, "text")
+                            lastPartialCandidate = null
+                            if (WakePhrases.isExactWakePhrase(finalText, mode)) finalText else null
+                        } else {
+                            val partialText = parseField(recognizer.partialResult, "partial")
+                            val partialMatch = WakePhrases.matchWakePhraseInPartial(partialText, mode)
+                            if (partialMatch != null && peakRmsRecent >= MIN_TRIGGER_RMS) {
+                                val isStrongMultiWord = partialMatch.contains(' ')
+                                if (isStrongMultiWord) {
+                                    // Multi-word triggers like "hey jarvis" or "activate friday" fire immediately.
+                                    partialMatch
                                 } else {
-                                    ServiceLogBuffer.log("voicelock", "wake blocked by strict voice lock")
+                                    // Single-word "jarvis" waits for one consecutive confirmation read.
+                                    if (lastPartialCandidate == partialMatch &&
+                                        now - lastPartialSeenAtMs >= PARTIAL_CONFIRM_MS
+                                    ) {
+                                        lastPartialCandidate = null
+                                        partialMatch
+                                    } else {
+                                        if (lastPartialCandidate != partialMatch) {
+                                            lastPartialCandidate = partialMatch
+                                            lastPartialSeenAtMs = now
+                                        }
+                                        null
+                                    }
                                 }
+                            } else {
+                                if (partialMatch == null) lastPartialCandidate = null
+                                null
+                            }
+                        }
+
+                        if (detectedPhrase != null && now - lastTriggerAtMs >= COOLDOWN_MS) {
+                            val ordered = unwrapRing(ringBuffer, ringPos)
+                            val allowed = voiceLock.verify(ordered)
+                            val verified = voiceLock.isLastVoiceVerified()
+                            val sourceTag = if (isFinal) "final" else "partial"
+                            ServiceLogBuffer.log(
+                                "wake",
+                                "[$sourceTag] heard=\"$detectedPhrase\" rms=${"%.0f".format(peakRmsRecent)} allowed=$allowed verified=$verified score=${"%.2f".format(voiceLock.lastScore.value)}"
+                            )
+                            if (allowed) {
+                                lastTriggerAtMs = now
+                                stopReason = "wake_triggered"
+                                running.set(false)
+                                onWakeDetected(detectedPhrase, verified)
+                                break
+                            } else {
+                                ServiceLogBuffer.log("voicelock", "wake blocked by strict voice lock")
+                                recognizer.reset()
                             }
                         }
                     } else if (read < 0) {
@@ -170,6 +232,16 @@ class WakeWordEngine(
 
     fun isRunning(): Boolean = running.get()
 
+    private fun computeRms(samples: ShortArray, count: Int): Double {
+        if (count <= 0) return 0.0
+        var sumSq = 0.0
+        for (i in 0 until count) {
+            val s = samples[i].toDouble()
+            sumSq += s * s
+        }
+        return sqrt(sumSq / count)
+    }
+
     private fun unwrapRing(ring: ShortArray, writePos: Int): ShortArray {
         val out = ShortArray(ring.size)
         val tail = ring.size - writePos
@@ -186,10 +258,10 @@ class WakeWordEngine(
         audioRecord = null
     }
 
-    private fun parseFinalText(json: String?): String {
+    private fun parseField(json: String?, field: String): String {
         if (json.isNullOrBlank()) return ""
         return runCatching {
-            JsonParser.parseString(json).asJsonObject.get("text")?.asString.orEmpty()
+            JsonParser.parseString(json).asJsonObject.get(field)?.asString.orEmpty()
         }.getOrDefault("")
     }
 
@@ -230,6 +302,9 @@ class WakeWordEngine(
         private const val SAMPLE_RATE = 16_000
         private const val CHUNK_SAMPLES = 1_600 // 100 ms
         private const val RING_SAMPLES = SAMPLE_RATE * 2
-        private const val COOLDOWN_MS = 2_500L
+        private const val COOLDOWN_MS = 2_200L
+        private const val PARTIAL_CONFIRM_MS = 180L
+        private const val MIN_TRIGGER_RMS = 90.0
+        private const val SILENT_WARN_CHUNKS = 80 // ~8 seconds of dead silence
     }
 }

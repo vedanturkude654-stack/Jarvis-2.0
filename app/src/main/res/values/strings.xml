@@ -6,6 +6,7 @@
     <string name="notification_title">Jarvis</string>
     <string name="notification_listening_text">listening for hey jarvis</string>
     <string name="notification_active_text">active</string>
+    <string name="notification_action_talk">Talk</string>
     <string name="notification_action_stop">Stop</string>
     <string name="settings_link">settings</string>
     <string name="back_link">back</string>
@@ -19,4 +20,6 @@
     <string name="cd_jarvis_orb">Jarvis voice visualizer</string>
     <string name="cd_settings_link">Open settings</string>
     <string name="cd_back_link">Go back</string>
+    <string name="cd_talk_button">Start or stop voice session</string>
+    <string name="cd_command_input">Type a command for Jarvis</string>
 </resources>

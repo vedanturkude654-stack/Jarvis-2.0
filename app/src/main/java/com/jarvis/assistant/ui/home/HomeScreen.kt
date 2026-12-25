@@ -3,8 +3,11 @@ package com.jarvis.assistant.ui.home
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -21,39 +24,71 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.R
+import com.jarvis.assistant.routines.JarvisRoutine
 import com.jarvis.assistant.service.JarvisUiState
+import com.jarvis.assistant.service.WakeServiceStatus
 import com.jarvis.assistant.ui.orb.JarvisOrb
 import com.jarvis.assistant.ui.orb.OrbConfig
 import com.jarvis.assistant.ui.orb.OrbState
 import com.jarvis.assistant.ui.theme.JarvisStatusStyle
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 
-/** Strictly minimal monochrome Home screen: orb, one status line, plain settings link, hidden debug row. */
+/**
+ * Refined minimal Home screen:
+ * - Top bar with live background wake-service pill and settings link
+ * - Hero animated orb, status line, and fading live transcript
+ * - Live multi-step task progress card, one-tap routine chips, quick typed command bar & Talk/Stop dock
+ * - Preserves hidden debug row on long-pressing the status line
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     uiState: JarvisUiState,
     orbConfig: OrbConfig,
+    routines: List<JarvisRoutine>,
     onOrbClick: () -> Unit,
     onOpenSettings: () -> Unit,
+    onToggleWakeWord: (Boolean) -> Unit,
+    onRunRoutine: (JarvisRoutine) -> Unit,
+    onSubmitCommand: (String) -> Unit,
+    onCancelTask: () -> Unit,
+    onDismissTaskProgress: () -> Unit,
     onToggleDebug: () -> Unit,
     onSelectDebugState: (OrbState) -> Unit,
     onChangeDebugAudio: (Float) -> Unit,
@@ -64,8 +99,12 @@ fun HomeScreen(
     onDismissAnswer: () -> Unit
 ) {
     val palette = LocalJarvisPalette.current
+    val onePx = with(LocalDensity.current) { 1.toDp() }
     val settingsCd = stringResource(R.string.cd_settings_link)
     val bgColor = if (uiState.darkTheme) orbConfig.resolvedBackground() else palette.background
+    val isSessionActive = uiState.orbState != OrbState.STANDBY
+    var commandText by remember { mutableStateOf("") }
+    var commandExpanded by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -73,32 +112,92 @@ fun HomeScreen(
             .background(bgColor)
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
-        // Plain top-right "settings" link (no icon).
-        Box(
+        // Top header: live wake pill (left) + active persona (center) + settings link (right).
+        Row(
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 8.dp, end = 16.dp)
-                .heightIn(min = 48.dp)
-                .testTag("settings_link")
-                .semantics { contentDescription = settingsCd }
-                .clickable(onClick = onOpenSettings)
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-            contentAlignment = Alignment.Center
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            val wakeLabel = when {
+                !uiState.wakeWordEnabled -> "wake off"
+                uiState.wakeServiceStatus == WakeServiceStatus.RUNNING -> "wake on"
+                uiState.wakeServiceStatus == WakeServiceStatus.STARTING -> "starting"
+                uiState.wakeServiceStatus == WakeServiceStatus.PAUSED -> "wake paused"
+                uiState.wakeServiceStatus == WakeServiceStatus.ERROR -> "wake error"
+                else -> "wake ready"
+            }
+            val dotAlpha = when {
+                !uiState.wakeWordEnabled -> 0.25f
+                uiState.wakeServiceStatus == WakeServiceStatus.RUNNING -> 1f
+                uiState.wakeServiceStatus == WakeServiceStatus.ERROR -> 0.9f
+                else -> 0.55f
+            }
+
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 40.dp)
+                    .testTag("wake_status_pill")
+                    .clip(RoundedCornerShape(20.dp))
+                    .border(onePx, palette.hairline, RoundedCornerShape(20.dp))
+                    .clickable { onToggleWakeWord(!uiState.wakeWordEnabled) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(palette.foreground.copy(alpha = dotAlpha))
+                )
+                Text(
+                    text = wakeLabel,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    letterSpacing = 1.6.sp,
+                    color = if (uiState.wakeWordEnabled) palette.foreground else palette.secondary
+                )
+            }
+
             Text(
-                text = stringResource(R.string.settings_link),
-                style = JarvisStatusStyle,
-                color = palette.secondary
+                text = uiState.activePersonaDisplayName.lowercase(),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                letterSpacing = 2.4.sp,
+                color = palette.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
+
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 40.dp)
+                    .testTag("settings_link")
+                    .semantics { contentDescription = settingsCd }
+                    .clickable(onClick = onOpenSettings)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_link),
+                    style = JarvisStatusStyle,
+                    color = palette.secondary
+                )
+            }
         }
 
-        // Centered orb and optional monospace status line.
+        // Centered orb, status line, and live transcript strip.
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
                 .fillMaxWidth()
                 .widthIn(max = 520.dp)
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 120.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -115,22 +214,22 @@ fun HomeScreen(
                 contentDescriptionText = stringResource(R.string.cd_jarvis_orb),
                 onClick = onOrbClick,
                 modifier = Modifier
-                    .fillMaxWidth(0.84f)
+                    .fillMaxWidth(0.76f)
                     .aspectRatio(1f)
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             if (orbConfig.showStatusText || uiState.transientError != null || !uiState.hasApiKey) {
                 Box(
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 44.dp)
                         .testTag("status_line")
                         .combinedClickable(
                             onClick = {},
                             onLongClick = onToggleDebug
                         )
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -145,17 +244,247 @@ fun HomeScreen(
                     )
                 }
             } else {
-                // Keep hidden long-press target even when status label is hidden.
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 44.dp)
                         .testTag("status_line")
                         .combinedClickable(
                             onClick = {},
                             onLongClick = onToggleDebug
                         )
                 )
+            }
+
+            AnimatedVisibility(
+                visible = !uiState.lastUserTranscript.isNullOrBlank() || !uiState.lastAssistantTranscript.isNullOrBlank(),
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, start = 12.dp, end = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    uiState.lastUserTranscript?.let { line ->
+                        Text(
+                            text = "“$line”",
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Light,
+                            fontSize = 13.sp,
+                            color = palette.secondary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    uiState.lastAssistantTranscript?.let { reply ->
+                        Text(
+                            text = reply,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Light,
+                            fontSize = 14.sp,
+                            color = palette.foreground.copy(alpha = 0.9f),
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom dock: task progress card + quick routines + command bar + Talk/Stop button.
+        AnimatedVisibility(
+            visible = !uiState.debugVisible && uiState.latestAnswer == null,
+            enter = fadeIn() + slideInVertically { it / 3 },
+            exit = fadeOut() + slideOutVertically { it / 3 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                AnimatedVisibility(
+                    visible = uiState.taskProgress != null,
+                    enter = fadeIn() + slideInVertically { it / 2 },
+                    exit = fadeOut()
+                ) {
+                    uiState.taskProgress?.let { prog ->
+                        TaskProgressCard(
+                            progress = prog,
+                            onCancel = onCancelTask,
+                            onDismiss = onDismissTaskProgress
+                        )
+                    }
+                }
+
+                // One-tap multi-step routine pills
+                if (routines.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        routines.forEach { routine ->
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 36.dp)
+                                    .testTag("home_routine_${routine.id}")
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .border(onePx, palette.hairline, RoundedCornerShape(18.dp))
+                                    .background(palette.background.copy(alpha = 0.72f))
+                                    .clickable { onRunRoutine(routine) }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = routine.name.lowercase(),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.sp,
+                                    letterSpacing = 1.6.sp,
+                                    color = palette.foreground
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Expandable silent command input bar
+                AnimatedVisibility(
+                    visible = commandExpanded,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .border(onePx, palette.foreground.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
+                            .background(palette.background.copy(alpha = 0.94f))
+                            .padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            if (commandText.isEmpty()) {
+                                Text(
+                                    text = "focus mode, timer 5m, calc 250*1.18...",
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontWeight = FontWeight.Light,
+                                    fontSize = 13.sp,
+                                    color = palette.secondary
+                                )
+                            }
+                            BasicTextField(
+                                value = commandText,
+                                onValueChange = { commandText = it },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontWeight = FontWeight.Light,
+                                    fontSize = 14.sp,
+                                    color = palette.foreground
+                                ),
+                                cursorBrush = SolidColor(palette.foreground),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(
+                                    onSend = {
+                                        val q = commandText.trim()
+                                        if (q.isNotEmpty()) {
+                                            commandText = ""
+                                            commandExpanded = false
+                                            onSubmitCommand(q)
+                                        }
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("quick_command_input")
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(palette.foreground)
+                                .clickable {
+                                    val q = commandText.trim()
+                                    if (q.isNotEmpty()) {
+                                        commandText = ""
+                                        commandExpanded = false
+                                        onSubmitCommand(q)
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "run",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.6.sp,
+                                color = palette.background
+                            )
+                        }
+                    }
+                }
+
+                // Primary control row: type command + Talk/Stop
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("toggle_command_input")
+                            .clip(RoundedCornerShape(24.dp))
+                            .border(onePx, palette.hairline, RoundedCornerShape(24.dp))
+                            .clickable { commandExpanded = !commandExpanded }
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text(
+                            text = if (commandExpanded) "hide command bar" else "type a command...",
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Light,
+                            fontSize = 13.sp,
+                            color = palette.secondary
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .width(120.dp)
+                            .heightIn(min = 48.dp)
+                            .testTag("talk_button")
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(if (isSessionActive) palette.background else palette.foreground)
+                            .border(
+                                width = onePx,
+                                color = palette.foreground,
+                                shape = RoundedCornerShape(24.dp)
+                            )
+                            .clickable(onClick = onOrbClick),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isSessionActive) "stop" else "talk",
+                            style = JarvisStatusStyle,
+                            color = if (isSessionActive) palette.foreground else palette.background
+                        )
+                    }
+                }
             }
         }
 

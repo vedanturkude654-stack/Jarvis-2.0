@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Manages one active Gemini Live session with tools, vision frames, persona handoffs, and voice switching. */
+/** Manages one active Gemini Live session with tools, live transcripts, vision frames, persona handoffs, and voice switching. */
 class LiveVoiceSession(
     private val preferences: JarvisPreferences,
     private val personalityStore: com.jarvis.assistant.persona.PersonalityStore,
@@ -34,6 +34,8 @@ class LiveVoiceSession(
     private val onStateChange: (OrbState) -> Unit,
     private val onAudioLevel: (Float) -> Unit,
     private val onPersonaChanged: (Persona) -> Unit,
+    private val onUserTranscript: (String) -> Unit = {},
+    private val onAssistantTranscript: (String) -> Unit = {},
     private val onTransientError: (String) -> Unit,
     private val onSessionEnded: () -> Unit
 ) {
@@ -132,6 +134,14 @@ class LiveVoiceSession(
         liveClient.sendVideoFrame(jpegBytes)
     }
 
+    fun sendUserText(text: String): Boolean {
+        if (!active.get() || !setupReady) return false
+        lastActivityMs = System.currentTimeMillis()
+        onUserTranscript(text)
+        transition(OrbState.THINKING)
+        return liveClient.sendClientText(text)
+    }
+
     fun stop(playChime: Boolean = false) {
         if (!active.compareAndSet(true, false)) return
         stopRequested = true
@@ -193,6 +203,7 @@ class LiveVoiceSession(
                 override fun onInputTranscript(text: String) {
                     if (!active.get()) return
                     lastActivityMs = System.currentTimeMillis()
+                    onUserTranscript(text)
                     memoryStore.recordTurn("user", text)
                     memoryStore.extractAndLearnFromUserText(text)
                     if (preferences.personaHandoffsEnabled.value) {
@@ -222,14 +233,16 @@ class LiveVoiceSession(
                             }
                         }
                     }
-                    val lowered = text.lowercase()
-                    if (lowered.contains("stop") && lowered.length <= 20) {
+                    val lowered = text.lowercase().trim()
+                    if (lowered.length <= 24 && STOP_PHRASES.any { lowered.contains(it) }) {
                         toolDispatcher.cancelCurrentTask()
                     }
                 }
 
                 override fun onOutputTranscript(text: String) {
                     if (!active.get()) return
+                    lastActivityMs = System.currentTimeMillis()
+                    onAssistantTranscript(text)
                     memoryStore.recordTurn("assistant", text)
                 }
 
@@ -256,6 +269,7 @@ class LiveVoiceSession(
                     transition(OrbState.THINKING)
                     scope.launch {
                         val outcome = toolDispatcher.execute(name, args)
+                        lastActivityMs = System.currentTimeMillis()
                         if (outcome.switchVoiceTo != null) {
                             pendingVoiceSwitch = outcome.switchVoiceTo
                             scheduleVoiceSwitchFallback()
@@ -367,9 +381,10 @@ class LiveVoiceSession(
     }
 
     companion object {
-        private const val SILENCE_TIMEOUT_MS = 10_000L
+        private const val SILENCE_TIMEOUT_MS = 12_000L
         private const val SPEECH_LEVEL_THRESHOLD = 0.08f
         private const val SPEECH_TAIL_MS = 700L
         private const val MAX_RECONNECTS = 2
+        private val STOP_PHRASES = listOf("stop", "cancel", "never mind", "ruk jao", "bas karo", "band karo")
     }
 }

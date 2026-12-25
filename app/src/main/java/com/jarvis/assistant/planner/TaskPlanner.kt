@@ -1,13 +1,22 @@
 package com.jarvis.assistant.planner
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-/** Tracks current task step budget, stale snapshot verification, and repeated failure detection. */
+/**
+ * Tracks current task step budget, stale snapshot verification, repeated failure detection,
+ * and live UI-observable multi-step execution progress for routines, batches, and screen loops.
+ */
 class TaskPlanner {
     private val snapshotCounter = AtomicLong(1L)
     private val cancelled = AtomicBoolean(false)
     private val failCounts = mutableMapOf<String, Int>()
+
+    private val _progress = MutableStateFlow<TaskProgress?>(null)
+    val progress: StateFlow<TaskProgress?> = _progress.asStateFlow()
 
     @Volatile var latestSnapshot: ScreenSnapshot? = null
         private set
@@ -29,10 +38,69 @@ class TaskPlanner {
         stepCount = 0
         failCounts.clear()
         lastTaskSummary = null
+        _progress.value = null
     }
 
+    @Synchronized
+    fun beginPlan(goal: String, stepLabels: List<String>) {
+        cancelled.set(false)
+        val steps = stepLabels.mapIndexed { idx, label ->
+            TaskStepProgress(index = idx, label = label.trim().ifEmpty { "Step ${idx + 1}" })
+        }
+        _progress.value = TaskProgress(
+            goal = goal.trim().ifEmpty { "task" },
+            steps = steps,
+            isRunning = true
+        )
+    }
+
+    @Synchronized
+    fun updateStep(index: Int, state: StepState, detail: String? = null) {
+        val current = _progress.value ?: return
+        if (index !in current.steps.indices) return
+        val updated = current.steps.mapIndexed { idx, step ->
+            if (idx == index) step.copy(state = state, detail = detail) else step
+        }
+        _progress.value = current.copy(steps = updated)
+    }
+
+    @Synchronized
+    fun finishPlan(summary: String, cancelledFlag: Boolean = false) {
+        lastTaskSummary = summary
+        val current = _progress.value
+        if (current != null) {
+            _progress.value = current.copy(
+                isRunning = false,
+                summary = summary,
+                cancelled = cancelledFlag
+            )
+        }
+    }
+
+    @Synchronized
+    fun clearProgress() {
+        _progress.value = null
+    }
+
+    @Synchronized
     fun cancel() {
         cancelled.set(true)
+        val current = _progress.value
+        if (current != null && current.isRunning) {
+            val updatedSteps = current.steps.map { step ->
+                if (step.state == StepState.PENDING || step.state == StepState.RUNNING) {
+                    step.copy(state = StepState.SKIPPED, detail = "cancelled")
+                } else {
+                    step
+                }
+            }
+            _progress.value = current.copy(
+                steps = updatedSteps,
+                isRunning = false,
+                summary = "cancelled",
+                cancelled = true
+            )
+        }
     }
 
     fun isCancelled(): Boolean = cancelled.get()
@@ -71,6 +139,10 @@ class TaskPlanner {
     @Synchronized
     fun markDone(summary: String) {
         lastTaskSummary = summary
+        val current = _progress.value
+        if (current != null && current.isRunning) {
+            finishPlan(summary)
+        }
     }
 
     private fun labelsMatch(actual: String, expected: String): Boolean {

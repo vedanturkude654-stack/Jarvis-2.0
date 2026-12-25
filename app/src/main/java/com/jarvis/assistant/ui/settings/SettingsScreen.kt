@@ -39,6 +39,7 @@ fun SettingsScreen(
     onOpenVoicePicker: () -> Unit,
     onOpenPersonalities: () -> Unit,
     onOpenMemory: () -> Unit,
+    onOpenRoutines: () -> Unit,
     onOpenServiceLogs: () -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
     onToggleWakeLanguage: () -> Unit,
@@ -91,6 +92,12 @@ fun SettingsScreen(
                 value = if (!uiState.memoryLearningEnabled) "paused" else "${uiState.memoryCount} saved",
                 testTag = "settings_memory_row",
                 onClick = onOpenMemory
+            )
+            SettingsNavRow(
+                label = "routines",
+                value = "${uiState.routineCount} workflows",
+                testTag = "settings_routines_row",
+                onClick = onOpenRoutines
             )
             HairlineDivider()
 
