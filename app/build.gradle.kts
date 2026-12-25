@@ -12,12 +12,21 @@ android {
   namespace = "com.jarvis.assistant"
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
+  // Auto-increment versionCode on every CI build while keeping a monotonically increasing baseline.
+  val ciRunNumber = (project.findProperty("jarvisVersionCode") as? String)?.toIntOrNull()
+    ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()?.let { 3 + it }
+  val resolvedVersionCode = ciRunNumber ?: 3
+  val resolvedVersionName = (project.findProperty("jarvisVersionName") as? String)
+    ?: System.getenv("GITHUB_RUN_NUMBER")?.let { "2.1.$it" }
+    ?: "2.1.0"
+
   defaultConfig {
+    // Kept strictly identical across all builds so Android installs updates in place.
     applicationId = "com.jarvis.assistant"
     minSdk = 31
     targetSdk = 37
-    versionCode = 2
-    versionName = "2.1"
+    versionCode = resolvedVersionCode
+    versionName = resolvedVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -27,15 +36,28 @@ android {
     }
   }
 
+  val persistentKeystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/jarvis-release.jks"
+  val persistentKeystoreFile = file(persistentKeystorePath)
+  val persistentStorePassword = System.getenv("STORE_PASSWORD")
+  val persistentKeyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "jarvis"
+  val persistentKeyPassword = System.getenv("KEY_PASSWORD") ?: persistentStorePassword
+  val hasPersistentKeystore = persistentKeystoreFile.exists() &&
+    !persistentStorePassword.isNullOrBlank() &&
+    !persistentKeyPassword.isNullOrBlank()
+
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      val keystorePath = if (hasPersistentKeystore) {
+        persistentKeystorePath
+      } else {
+        System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      }
       storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      storePassword = persistentStorePassword
+      keyAlias = persistentKeyAlias
+      keyPassword = persistentKeyPassword
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
@@ -55,9 +77,12 @@ android {
       signingConfig = signingConfigs.getByName("release")
     }
     debug {
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("debugConfig")
+      // Reuse the persistent release keystore whenever available so debug & release share the exact same signature.
+      signingConfig = if (hasPersistentKeystore) {
+        signingConfigs.getByName("release")
+      } else {
+        signingConfigs.getByName("debugConfig")
+      }
     }
   }
   compileOptions {

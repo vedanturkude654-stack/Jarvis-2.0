@@ -36,22 +36,30 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Create temporary debug keystore
+      - name: Decode persistent release keystore
+        env:
+          JARVIS_KEYSTORE_BASE64: ${{ secrets.JARVIS_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.JARVIS_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
         run: |
-          if [ ! -f "./debug.keystore" ]; then
-            keytool -genkeypair \
-              -keystore "./debug.keystore" \
-              -storepass "android" \
-              -alias "androiddebugkey" \
-              -keypass "android" \
-              -dname "CN=Android Debug,O=Android,C=US" \
-              -keyalg "RSA" \
-              -keysize 2048 \
-              -validity 10000 >/dev/null
+          set -euo pipefail
+          if [ -z "${JARVIS_KEYSTORE_BASE64:-}" ] || [ -z "${STORE_PASSWORD:-}" ] || [ -z "${KEY_ALIAS:-}" ]; then
+            echo "::error::Missing persistent signing secrets (JARVIS_KEYSTORE_BASE64, JARVIS_STORE_PASSWORD, JARVIS_KEY_ALIAS)."
+            exit 1
           fi
+          printf '%s' "$JARVIS_KEYSTORE_BASE64" | base64 -d > "./jarvis-release.jks"
+          keytool -list -keystore "./jarvis-release.jks" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" | grep -E 'Alias name|Certificate fingerprint'
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug -x test
+      - name: Build signed APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/jarvis-release.jks
+          STORE_PASSWORD: ${{ secrets.JARVIS_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
+        run: |
+          VERSION_CODE=$(( 3 + GITHUB_RUN_NUMBER ))
+          VERSION_NAME="2.1.${GITHUB_RUN_NUMBER}"
+          ./gradlew assembleDebug -PjarvisVersionCode="${VERSION_CODE}" -PjarvisVersionName="${VERSION_NAME}" -x test
 
       - name: Upload APK
         uses: actions/upload-artifact@v7

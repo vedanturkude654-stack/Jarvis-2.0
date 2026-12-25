@@ -60,40 +60,42 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Create temporary debug keystore
+      - name: Decode persistent release keystore
         shell: bash
+        env:
+          JARVIS_KEYSTORE_BASE64: ${{ secrets.JARVIS_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.JARVIS_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
         run: |
           set -euo pipefail
-          if [[ -f "./debug.keystore" ]]; then
-            echo "Temporary debug keystore already exists at ./debug.keystore; reusing it."
-            exit 0
-          fi
-
-          KEYTOOL_BIN="${JAVA_HOME}/bin/keytool"
-          if [[ ! -x "$KEYTOOL_BIN" ]]; then
-            echo "::error::keytool not found at $KEYTOOL_BIN"
+          if [[ -z "${JARVIS_KEYSTORE_BASE64:-}" || -z "${STORE_PASSWORD:-}" || -z "${KEY_ALIAS:-}" ]]; then
+            echo "::error::Missing persistent signing secrets (JARVIS_KEYSTORE_BASE64, JARVIS_STORE_PASSWORD, JARVIS_KEY_ALIAS)."
             exit 1
           fi
-
-          "$KEYTOOL_BIN" -genkeypair \
-            -keystore "./debug.keystore" \
-            -storepass "android" \
-            -alias "androiddebugkey" \
-            -keypass "android" \
-            -dname "CN=Android Debug,O=Android,C=US" \
-            -keyalg "RSA" \
-            -keysize 2048 \
-            -validity 10000 >/dev/null
-
-          if [[ ! -s "./debug.keystore" ]]; then
-            echo "::error::Failed to create temporary debug keystore at ./debug.keystore."
+          printf '%s' "$JARVIS_KEYSTORE_BASE64" | base64 -d > "./jarvis-release.jks"
+          if [[ ! -s "./jarvis-release.jks" ]]; then
+            echo "::error::Failed to decode ./jarvis-release.jks."
             exit 1
           fi
-          echo "Temporary debug keystore generated."
+          echo "Decoded persistent keystore. Verifying fingerprint:"
+          keytool -list -keystore "./jarvis-release.jks" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" | grep -E 'Alias name|Certificate fingerprint'
 
-      - name: Build debug APK
+      - name: Build signed APK
         shell: bash
-        run: gradle :app:assembleDebug --stacktrace --no-daemon
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/jarvis-release.jks
+          STORE_PASSWORD: ${{ secrets.JARVIS_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.JARVIS_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.JARVIS_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VERSION_CODE=$(( 3 + GITHUB_RUN_NUMBER ))
+          VERSION_NAME="2.1.${GITHUB_RUN_NUMBER}"
+          echo "Building com.jarvis.assistant versionCode=${VERSION_CODE} versionName=${VERSION_NAME}"
+          gradle :app:assembleDebug \
+            -PjarvisVersionCode="${VERSION_CODE}" \
+            -PjarvisVersionName="${VERSION_NAME}" \
+            --stacktrace --no-daemon
 
       - name: Verify debug APK
         shell: bash
