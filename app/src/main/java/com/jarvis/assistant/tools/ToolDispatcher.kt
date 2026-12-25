@@ -37,6 +37,11 @@ class ToolDispatcher(
 ) {
     private val deviceExecutor = DeviceToolExecutor(context)
     private val screenExecutor = ScreenToolExecutor(planner)
+    @Volatile private var goalRunner: (suspend (goal: String, confirmed: Boolean) -> com.jarvis.assistant.planner.AgentGoalResult)? = null
+
+    fun setGoalRunner(runner: suspend (goal: String, confirmed: Boolean) -> com.jarvis.assistant.planner.AgentGoalResult) {
+        goalRunner = runner
+    }
 
     fun resetTaskPlanner() {
         planner.reset()
@@ -57,6 +62,7 @@ class ToolDispatcher(
         allowNestedBatch: Boolean
     ): ToolOutcome {
         return when (name) {
+            "execute_goal" -> if (allowNestedBatch) handleExecuteGoal(args) else errOutcome("nested_goal_blocked")
             "run_command_batch" -> if (allowNestedBatch) handleRunBatch(args) else errOutcome("nested_batch_blocked")
             "run_routine" -> if (allowNestedBatch) handleRunRoutine(args) else errOutcome("nested_routine_blocked")
             "save_routine" -> handleSaveRoutine(args)
@@ -179,6 +185,29 @@ class ToolDispatcher(
             addProperty("succeeded", succeeded)
             addProperty("failed", failed)
             add("results", results)
+        })
+    }
+
+    private suspend fun handleExecuteGoal(args: JsonObject): ToolOutcome {
+        val runner = goalRunner ?: return errOutcome("goal_runner_unavailable")
+        val goal = args.get("goal")?.asString?.trim().orEmpty()
+        if (goal.isBlank()) return errOutcome("missing_goal")
+        val confirmed = args.get("user_confirmed")?.asBoolean ?: false
+        val result = runner(goal, confirmed)
+        return ToolOutcome(JsonObject().apply {
+            addProperty("ok", result.ok)
+            addProperty("summary", result.summary)
+            addProperty("steps_executed", result.stepsExecuted)
+            if (result.needsConfirmation) {
+                addProperty("needs_confirmation", true)
+                addProperty("confirmation_prompt", result.confirmationPrompt ?: result.summary)
+                addProperty("instruction", "Ask the user this one yes/no question. If they say yes, call execute_goal again with user_confirmed=true.")
+            } else if (result.error != null) {
+                addProperty("error", result.error)
+                addProperty("instruction", "Report honestly in one short sentence what worked and what stopped you.")
+            } else {
+                addProperty("instruction", "The entire goal is finished. Speak the summary in one short natural sentence.")
+            }
         })
     }
 

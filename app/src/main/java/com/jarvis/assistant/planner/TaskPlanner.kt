@@ -55,6 +55,11 @@ class TaskPlanner {
     }
 
     @Synchronized
+    fun replaceProgress(progress: TaskProgress) {
+        _progress.value = progress
+    }
+
+    @Synchronized
     fun updateStep(index: Int, state: StepState, detail: String? = null) {
         val current = _progress.value ?: return
         if (index !in current.steps.indices) return

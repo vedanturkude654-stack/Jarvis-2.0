@@ -10,6 +10,15 @@ object ToolDeclarations {
     fun buildToolsArray(): JsonArray {
         val decls = JsonArray().apply {
             add(decl(
+                "execute_goal",
+                "AUTONOMOUS MULTI-STEP EXECUTOR: Use this FIRST whenever a user asks for ANY complex task, multi-step workflow, or action inside an app (e.g. 'open YouTube and play lofi', 'mute ring, turn off flashlight, set a 20 min timer and check battery', 'draft a WhatsApp to Mom saying I will be late', 'research X and summarize'). Runs all required steps end-to-end autonomously without asking the user after each step, pauses only for safety confirmation, and returns the final result.",
+                props(
+                    "goal" to strProp("The complete user goal to finish end-to-end, preserving all exact names, times, queries, and messages."),
+                    "user_confirmed" to boolProp("True ONLY after the user explicitly says yes to a confirmation prompt for sending, posting, buying, paying, booking, deleting, or calling an unknown number.")
+                ),
+                listOf("goal")
+            ))
+            add(decl(
                 "run_command_batch",
                 "Executes multiple independent device actions sequentially in ONE call for complex requests (e.g., set volume, turn flashlight off, start timer, open app). Reports per-step status and updates live UI progress.",
                 props(

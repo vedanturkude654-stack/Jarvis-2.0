@@ -20,6 +20,7 @@ import com.jarvis.assistant.persona.Persona
 import com.jarvis.assistant.persona.PersonaRouter
 import com.jarvis.assistant.persona.PersonalityProfile
 import com.jarvis.assistant.persona.PersonalityStore
+import com.jarvis.assistant.planner.AgentTaskRunner
 import com.jarvis.assistant.planner.TaskPlanner
 import com.jarvis.assistant.planner.TaskProgress
 import com.jarvis.assistant.routines.JarvisRoutine
@@ -128,6 +129,15 @@ class JarvisController private constructor(context: Context) {
         onVoiceUpdated = { voice -> _uiState.update { it.copy(selectedVoice = voice) } }
     )
 
+    val agentTaskRunner = AgentTaskRunner(
+        preferences = preferences,
+        planner = taskPlanner,
+        executeTool = { name, args -> toolDispatcher.execute(name, args) },
+        onStatusHint = { hint ->
+            _uiState.update { it.copy(statusText = hint.take(56)) }
+        }
+    )
+
     val screenShareBridge = ScreenShareBridge(appContext) { jpeg ->
         activeSession?.sendVisionFrame(jpeg)
     }
@@ -181,6 +191,9 @@ class JarvisController private constructor(context: Context) {
     val uiState: StateFlow<JarvisUiState> = _uiState.asStateFlow()
 
     init {
+        toolDispatcher.setGoalRunner { goal, confirmed ->
+            agentTaskRunner.runGoal(goal, userConfirmed = confirmed)
+        }
         val remembered = preferences.activePersona.value
         val profile = personalityStore.profileFor(remembered)
         applyOrbAndVoiceFor(profile)
@@ -390,7 +403,16 @@ class JarvisController private constructor(context: Context) {
                     }
                     updateAssistantTranscript(result.answerText)
                 } else {
-                    startLiveSession(initialConfirmLine = null, initialUserText = text)
+                    // Run complex multi-step commands autonomously end-to-end without waiting on turn-by-turn voice prompts.
+                    _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "planning...") }
+                    val goalResult = agentTaskRunner.runGoal(text)
+                    updateAssistantTranscript(goalResult.summary)
+                    _uiState.update { cur ->
+                        cur.copy(
+                            orbState = if (activeSession?.isActive() == true) cur.orbState else OrbState.STANDBY,
+                            statusText = goalResult.summary.lowercase().take(56)
+                        )
+                    }
                 }
             } else {
                 runInAppSearch(text)
