@@ -208,6 +208,7 @@ fun HomeScreen(
         ) {
             val orbSize = min(maxWidth * 0.72f, (maxHeight - 96.dp).coerceAtLeast(110.dp))
                 .coerceIn(110.dp, 320.dp)
+            val showTranscript = maxHeight > 220.dp
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -270,7 +271,7 @@ fun HomeScreen(
                 }
 
                 AnimatedVisibility(
-                    visible = maxHeight > 220.dp && (
+                    visible = showTranscript && (
                         !uiState.lastUserTranscript.isNullOrBlank() ||
                             !uiState.lastAssistantTranscript.isNullOrBlank()
                         ),
