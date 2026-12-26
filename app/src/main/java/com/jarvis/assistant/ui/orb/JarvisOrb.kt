@@ -97,14 +97,8 @@ fun JarvisOrb(
         }
     }
 
-    // Personality-tuned motion speed and pulse cadence.
-    val personaSpeedMult = when (persona) {
-        Persona.JARVIS -> 1.0f
-        Persona.MAYA -> 0.85f
-        Persona.FRIDAY -> 1.25f
-        Persona.ULTRON -> 1.45f
-        Persona.VENOM -> 1.55f
-    }
+    // Personality-tuned motion speed read from the single PersonalityConfig source of truth.
+    val personaSpeedMult = com.jarvis.assistant.persona.PersonalityConfig.specFor(persona).animationSpeedMult
 
     // Core animation loop with optional battery-saver ~28 fps frame throttle.
     LaunchedEffect(

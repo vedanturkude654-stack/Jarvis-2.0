@@ -3,13 +3,14 @@ package com.jarvis.assistant.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.PlaybackParams
 import android.os.Process
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-/** Streams 24 kHz mono 16-bit PCM with instant generation-gated interruption flush. */
+/** Streams 24 kHz mono 16-bit PCM with per-personality speed/pitch and instant interruption flush. */
 class PcmPlayer(
     private val onAudioLevel: (Float) -> Unit,
     private val onQueueDrained: () -> Unit
@@ -22,13 +23,38 @@ class PcmPlayer(
     private var workerThread: Thread? = null
     @Volatile private var audioTrack: AudioTrack? = null
     @Volatile private var isPlayingAudio = false
+    @Volatile private var targetSpeed: Float = 1.0f
+    @Volatile private var targetPitch: Float = 1.0f
     private val trackLock = Any()
+
+    /** Updates playback speed & pitch immediately for the active personality (safe no-op if unsupported). */
+    fun setVoiceParams(speed: Float, pitch: Float) {
+        val safeSpeed = speed.coerceIn(0.7f, 1.4f)
+        val safePitch = pitch.coerceIn(0.75f, 1.35f)
+        targetSpeed = safeSpeed
+        targetPitch = safePitch
+        synchronized(trackLock) {
+            audioTrack?.let { applyPlaybackParams(it, safeSpeed, safePitch) }
+        }
+    }
+
+    private fun applyPlaybackParams(track: AudioTrack, speed: Float, pitch: Float) {
+        runCatching {
+            val params = PlaybackParams()
+                .setSpeed(speed)
+                .setPitch(pitch)
+            track.playbackParams = params
+        }
+    }
 
     fun start() {
         if (!running.compareAndSet(false, true)) return
         val track = createTrack()
         audioTrack = track
-        runCatching { track?.play() }
+        if (track != null) {
+            applyPlaybackParams(track, targetSpeed, targetPitch)
+            runCatching { track.play() }
+        }
 
         workerThread = Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)

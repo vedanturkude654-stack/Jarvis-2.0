@@ -42,14 +42,18 @@ class VoicePreviewPlayer(
             voice = profile.voice,
             systemPrompt = profile.buildStylePromptBlock() +
                 "\nSay only the exact confirmation line requested, in character.",
-            line = "Say only: ${profile.confirmationLine()}"
+            line = "Say only: ${profile.confirmationLine()}",
+            speed = profile.speakingSpeed,
+            pitch = profile.pitch
         )
     }
 
     private fun previewInternal(
         voice: VoiceOption,
         systemPrompt: String,
-        line: String
+        line: String,
+        speed: Float = 1.0f,
+        pitch: Float = 1.0f
     ) {
         stop()
         val apiKey = preferences.getApiKey()
@@ -73,6 +77,7 @@ class VoicePreviewPlayer(
                 }
             )
             activePlayer = player
+            player.setVoiceParams(speed, pitch)
             player.start()
 
             val client = GeminiLiveClient()

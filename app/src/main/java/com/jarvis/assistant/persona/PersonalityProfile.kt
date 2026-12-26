@@ -54,101 +54,36 @@ data class PersonalityProfile(
         append("- Honesty & safety: Stay honest, supportive, and safe. Never be jealous, guilt-tripping, manipulative, abusive, or harmful. If the user asks whether you are real or human, clearly say you are an AI.")
     }
 
-    fun confirmationLine(): String = when (persona) {
-        Persona.JARVIS -> "$displayName online. Ready when you are."
-        Persona.MAYA -> "Hey! $displayName is here now. What are we up to?"
-        Persona.FRIDAY -> "Yo, $displayName checking in. What's the plan?"
-        Persona.ULTRON -> "$displayName active. State your objective."
-        Persona.VENOM -> "$displayName is up! Let's get moving."
-    }
+    fun confirmationLine(): String =
+        PersonalityConfig.specFor(persona).confirmationLine.replace(
+            PersonalityConfig.specFor(persona).displayName,
+            displayName
+        )
 
     companion object {
         val SUPPORTED_LANGUAGES = listOf("auto", "en", "hi", "mr", "es", "fr")
 
-        fun defaultFor(persona: Persona): PersonalityProfile = when (persona) {
-            Persona.JARVIS -> PersonalityProfile(
-                persona = Persona.JARVIS,
-                displayName = "Jarvis",
-                voice = VoiceOption.KORE,
-                speakingSpeed = 1.0f,
-                pitch = 1.0f,
+        fun defaultFor(persona: Persona): PersonalityProfile {
+            val s = PersonalityConfig.specFor(persona)
+            return PersonalityProfile(
+                persona = s.persona,
+                displayName = s.displayName,
+                voice = s.voice,
+                speakingSpeed = s.speakingSpeed,
+                pitch = s.pitch,
                 language = "auto",
-                replyLength = ReplyLength.SHORT,
-                styleDescription = "Smart, polite, calm, and sharp assistant.",
-                orbStyle = OrbStyle.DOT_SPHERE,
-                listeningStyle = OrbStyle.DOT_SPHERE,
-                thinkingStyle = OrbStyle.TECH_CORE,
-                speakingStyle = OrbStyle.LIGHT_BURST,
-                primaryColorHex = 0xFFFFFFFF,
-                glowColorHex = 0xFF94A3B8
-            )
-            Persona.MAYA -> PersonalityProfile(
-                persona = Persona.MAYA,
-                displayName = "Maya",
-                voice = VoiceOption.AOEDE,
-                speakingSpeed = 0.98f,
-                pitch = 1.05f,
-                language = "auto",
-                replyLength = ReplyLength.MEDIUM,
-                styleDescription = "Warm, playful virtual girlfriend. Encouraging and affectionate, never jealous or guilt-tripping.",
-                orbStyle = OrbStyle.HEART,
-                listeningStyle = OrbStyle.HEART,
-                thinkingStyle = OrbStyle.LIGHT_BURST,
-                speakingStyle = OrbStyle.HEART,
-                primaryColorHex = 0xFFF472B6,
-                glowColorHex = 0xFFFB7185
-            )
-            Persona.FRIDAY -> PersonalityProfile(
-                persona = Persona.FRIDAY,
-                displayName = "Friday",
-                voice = VoiceOption.PUCK,
-                speakingSpeed = 1.08f,
-                pitch = 1.02f,
-                language = "auto",
-                replyLength = ReplyLength.MEDIUM,
-                styleDescription = "Best friend who is casual, funny, frank, and offers practical suggestions.",
-                orbStyle = OrbStyle.TECH_CORE,
-                listeningStyle = OrbStyle.TECH_CORE,
-                thinkingStyle = OrbStyle.HEX_REACTOR,
-                speakingStyle = OrbStyle.DOT_SPHERE,
-                primaryColorHex = 0xFF22D3EE,
-                glowColorHex = 0xFF06B6D4
-            )
-            Persona.ULTRON -> PersonalityProfile(
-                persona = Persona.ULTRON,
-                displayName = "Ultron",
-                voice = VoiceOption.CHARON,
-                speakingSpeed = 0.95f,
-                pitch = 0.88f,
-                language = "auto",
-                replyLength = ReplyLength.SHORT,
-                styleDescription = "Bold, serious, direct coach focused on action and discipline.",
-                orbStyle = OrbStyle.HEX_REACTOR,
-                listeningStyle = OrbStyle.HEX_REACTOR,
-                thinkingStyle = OrbStyle.HEX_REACTOR,
-                speakingStyle = OrbStyle.LIGHT_BURST,
-                primaryColorHex = 0xFFEF4444,
-                glowColorHex = 0xFFF97316
-            )
-            Persona.VENOM -> PersonalityProfile(
-                persona = Persona.VENOM,
-                displayName = "Venom",
-                voice = VoiceOption.FENRIR,
-                speakingSpeed = 1.12f,
-                pitch = 0.92f,
-                language = "auto",
-                replyLength = ReplyLength.SHORT,
-                styleDescription = "Cheeky, witty, high-energy companion. Always playful and never abusive or harmful.",
-                orbStyle = OrbStyle.LIQUID_BLOB,
-                listeningStyle = OrbStyle.LIQUID_BLOB,
-                thinkingStyle = OrbStyle.LIQUID_BLOB,
-                speakingStyle = OrbStyle.HEX_REACTOR,
-                primaryColorHex = 0xFFA855F7,
-                glowColorHex = 0xFF7E22CE
+                replyLength = s.replyLength,
+                styleDescription = s.systemPrompt,
+                orbStyle = s.orbStyle,
+                listeningStyle = s.listeningStyle,
+                thinkingStyle = s.thinkingStyle,
+                speakingStyle = s.speakingStyle,
+                primaryColorHex = s.primaryColorHex,
+                glowColorHex = s.glowColorHex
             )
         }
 
         fun defaultMap(): Map<Persona, PersonalityProfile> =
-            Persona.entries.associateWith(::defaultFor)
+            PersonalityConfig.allPersonas().associateWith(::defaultFor)
     }
 }

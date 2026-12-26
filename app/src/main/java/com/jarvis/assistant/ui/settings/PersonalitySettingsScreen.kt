@@ -102,7 +102,7 @@ fun PersonalitySettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "\"Hey Jarvis\" stays the wake word in every mode. To switch by voice, say only \"send <name>\" or \"activate <name>\" (requires a verified voiceprint).",
+                    text = "Switch in one command (English, Hindi, or Marathi): e.g. \"Maya mode\", \"switch to Friday\", \"माया मोड\", \"फ्रायडे सुरू कर\". Wake word follows the active personality automatically.",
                     fontFamily = FontFamily.SansSerif,
                     fontWeight = FontWeight.Light,
                     fontSize = 12.sp,

@@ -431,6 +431,21 @@ class JarvisController private constructor(context: Context) {
             agentTaskRunner.steer(text)
             return
         }
+        val customPersonaNames = personalityStore.profiles.value.mapValues { it.value.displayName }
+        val requestedPersona = personaRouter.detectRequestedPersona(text, customPersonaNames)
+        if (requestedPersona != null && preferences.personaHandoffsEnabled.value) {
+            updateUserTranscript(text)
+            val profile = applyPersonaAtomically(requestedPersona)
+            val confirm = profile.confirmationLine()
+            updateAssistantTranscript(confirm)
+            _uiState.update { it.copy(statusText = "switched to ${profile.displayName.lowercase()}") }
+            if (activeSession?.isActive() == true) {
+                activeSession?.speakShortUpdate(confirm)
+            } else if (preferences.hasStoredApiKey()) {
+                voicePreviewPlayer.previewProfile(profile)
+            }
+            return
+        }
         scope.launch {
             val routine = QuickCommandParser.matchRoutine(text, routineStore)
             if (routine != null) {
@@ -810,7 +825,9 @@ class JarvisController private constructor(context: Context) {
                     toolDispatcher = toolDispatcher,
                     personaRouter = personaRouter,
                     gamingModeManager = gamingModeManager,
-                    isVoiceVerifiedForSwitch = { speakerVoiceLock.isLastVoiceVerified() },
+                    isVoiceVerifiedForSwitch = {
+                        !preferences.voiceLockEnabled.value || speakerVoiceLock.isLastVoiceVerified()
+                    },
                     isTaskRunning = { agentTaskRunner.isRunning() },
                     onSteerRunningTask = { correction -> agentTaskRunner.steer(correction) },
                     onStateChange = { next ->

@@ -122,6 +122,9 @@ class LiveVoiceSession(
             if (active.get()) stop(playChime = false)
         })
         ChimePlayer.playWakeChime()
+        val persona = preferences.activePersona.value
+        val profile = personalityStore.profileFor(persona)
+        pcmPlayer.setVoiceParams(profile.speakingSpeed, profile.pitch)
         pcmPlayer.start()
         transition(OrbState.LISTENING)
 
@@ -130,8 +133,6 @@ class LiveVoiceSession(
             return false
         }
 
-        val persona = preferences.activePersona.value
-        val profile = personalityStore.profileFor(persona)
         openSocket(apiKey, profile.voice, persona)
         startSilenceWatchdog()
         return true
@@ -261,6 +262,7 @@ class LiveVoiceSession(
                                 )
                             } else {
                                 val nextProfile = personalityStore.profileFor(next)
+                                pcmPlayer.setVoiceParams(nextProfile.speakingSpeed, nextProfile.pitch)
                                 onPersonaChanged(next)
                                 pendingVoiceSwitch = nextProfile.voice
                                 pendingConfirmLine = nextProfile.confirmationLine()
