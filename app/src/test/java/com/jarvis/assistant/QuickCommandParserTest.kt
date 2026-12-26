@@ -65,6 +65,26 @@ class QuickCommandParserTest {
         val battery = QuickCommandParser.parseDirectCommand("check battery")
         assertEquals("get_device_status", battery?.tool)
 
+        val back = QuickCommandParser.parseDirectCommand("go back")
+        assertEquals("press_key", back?.tool)
+        assertEquals("back", back?.args?.get("key")?.asString)
+
+        val homeMr = QuickCommandParser.parseDirectCommand("होम वर जा")
+        assertEquals("press_key", homeMr?.tool)
+        assertEquals("home", homeMr?.args?.get("key")?.asString)
+
+        val shot = QuickCommandParser.parseDirectCommand("take screenshot")
+        assertEquals("press_key", shot?.tool)
+        assertEquals("screenshot", shot?.args?.get("key")?.asString)
+
+        val dndOn = QuickCommandParser.parseDirectCommand("turn on dnd")
+        assertEquals("set_dnd", dndOn?.tool)
+        assertTrue(dndOn?.args?.get("enabled")?.asBoolean == true)
+
+        val bright = QuickCommandParser.parseDirectCommand("set brightness to 45%")
+        assertEquals("set_brightness", bright?.tool)
+        assertEquals(45, bright?.args?.get("level")?.asInt)
+
         assertNull(QuickCommandParser.parseDirectCommand("tell me a joke about cats"))
     }
 }

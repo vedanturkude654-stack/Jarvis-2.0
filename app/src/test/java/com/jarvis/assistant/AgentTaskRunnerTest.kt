@@ -45,6 +45,22 @@ class AgentTaskRunnerTest {
             "Set music app to Spotify",
             AgentTaskRunner.humanLabelFor("set_music_app", JsonObject().apply { addProperty("app_name", "Spotify") })
         )
+        assertEquals(
+            "Find & tap \"Display\"",
+            AgentTaskRunner.humanLabelFor("find_and_tap", JsonObject().apply { addProperty("text", "Display") })
+        )
+        assertEquals(
+            "Set brightness to 35%",
+            AgentTaskRunner.humanLabelFor("set_brightness", JsonObject().apply { addProperty("level", 35) })
+        )
+        assertEquals(
+            "Turn DND on",
+            AgentTaskRunner.humanLabelFor("set_dnd", JsonObject().apply { addProperty("enabled", true) })
+        )
+        assertEquals(
+            "Press screenshot",
+            AgentTaskRunner.humanLabelFor("press_key", JsonObject().apply { addProperty("key", "screenshot") })
+        )
     }
 
     @Test

@@ -150,6 +150,19 @@ class TaskPlanner {
         }
     }
 
+    @Synchronized
+    fun findElementByText(query: String): ScreenElement? {
+        val snap = latestSnapshot ?: return null
+        val q = query.trim().lowercase().replace(Regex("\\s+"), " ")
+        if (q.isEmpty()) return null
+        val normalized = snap.elements.map { it to it.label.trim().lowercase().replace(Regex("\\s+"), " ") }
+        return normalized.firstOrNull { (el, lbl) -> lbl == q && el.enabled }?.first
+            ?: normalized.firstOrNull { (el, lbl) -> lbl.startsWith(q) && el.enabled }?.first
+            ?: normalized.firstOrNull { (el, lbl) -> lbl.contains(q) && el.enabled }?.first
+            ?: normalized.firstOrNull { (_, lbl) -> lbl == q }?.first
+            ?: normalized.firstOrNull { (_, lbl) -> lbl.contains(q) }?.first
+    }
+
     private fun labelsMatch(actual: String, expected: String): Boolean {
         val a = actual.trim().lowercase().replace(Regex("\\s+"), " ")
         val b = expected.trim().lowercase().replace(Regex("\\s+"), " ")
@@ -157,7 +170,7 @@ class TaskPlanner {
     }
 
     companion object {
-        const val MAX_STEPS = 25
+        const val MAX_STEPS = 40
         const val MAX_IDENTICAL_FAILURES = 2
     }
 }

@@ -30,13 +30,53 @@ object QuickCommandParser {
         val lower = raw.lowercase()
         if (lower.isBlank()) return null
 
-        // Read-only Accessibility screen context reading (English, Hindi, Marathi)
+        // Read Accessibility screen context (English, Hindi, Marathi)
         if (lower in setOf(
                 "read my screen", "read screen", "what is on my screen", "what's on my screen",
                 "स्क्रीन वाच", "स्क्रीनवर काय आहे", "स्क्रीन पर क्या है", "स्क्रीन पढ़ो"
             )
         ) {
             return ParsedQuickCommand("read_screen", JsonObject(), "reading screen...")
+        }
+
+        // Global Android navigation & system control shortcuts (English, Hindi, Marathi)
+        val globalKey: Pair<String, String>? = when (lower) {
+            "go back", "press back", "back", "मागे जा", "वापस जाओ", "पीछे जाओ" -> "back" to "going back"
+            "go home", "home screen", "होम वर जा", "होम स्क्रीन", "होम पर जाओ" -> "home" to "going home"
+            "open recents", "recent apps", "recents", "अलीकडील अ‍ॅप्स", "रीसेंट ऐप्स" -> "recents" to "opening recents"
+            "open notifications", "show notifications", "pull down notifications", "नोटिफिकेशन उघड", "नोटिफिकेशन दिखाओ" -> "notifications" to "opening notifications"
+            "open quick settings", "quick settings", "क्विक सेटिंग्ज उघड" -> "quick_settings" to "opening quick settings"
+            "take screenshot", "take a screenshot", "screenshot", "स्क्रीनशॉट घे", "स्क्रीनशॉट लो" -> "screenshot" to "taking screenshot"
+            "lock screen", "lock phone", "lock my phone", "फोन लॉक कर", "फोन लॉक करो" -> "lock_screen" to "locking phone"
+            else -> null
+        }
+        if (globalKey != null) {
+            return ParsedQuickCommand(
+                "press_key",
+                JsonObject().apply { addProperty("key", globalKey.first) },
+                globalKey.second
+            )
+        }
+
+        // Do Not Disturb direct toggles
+        if (lower in setOf("turn on dnd", "enable dnd", "do not disturb on", "dnd on", "डीएनडी सुरू कर", "डीएनडी चालू करो")) {
+            return ParsedQuickCommand("set_dnd", JsonObject().apply { addProperty("enabled", true) }, "DND → on")
+        }
+        if (lower in setOf("turn off dnd", "disable dnd", "do not disturb off", "dnd off", "डीएनडी बंद कर", "डीएनडी बंद करो")) {
+            return ParsedQuickCommand("set_dnd", JsonObject().apply { addProperty("enabled", false) }, "DND → off")
+        }
+
+        // Screen brightness shortcut (e.g. "set brightness to 40%", "brightness 80")
+        val brightMatch = Regex("(?:set\\s+)?brightness\\s+(?:to\\s+)?(\\d{1,3})\\s*%?").find(lower)
+        if (brightMatch != null) {
+            val pct = brightMatch.groupValues[1].toIntOrNull()?.coerceIn(1, 100)
+            if (pct != null) {
+                return ParsedQuickCommand(
+                    "set_brightness",
+                    JsonObject().apply { addProperty("level", pct) },
+                    "brightness → $pct%"
+                )
+            }
         }
 
         // Screen Vision start/stop (English, Hindi, Marathi)

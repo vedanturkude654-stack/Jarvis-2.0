@@ -33,10 +33,10 @@ data class AgentGoalResult(
 )
 
 /**
- * Autonomous Agent Mode task runner powered strictly by Jarvis's direct app tools (function calling).
- * Never uses Accessibility permission or taps/types inside other apps' screens.
- * Supports upfront step planning, live progress, short spoken updates, mid-run steering,
- * Marathi/Hindi/English "stop"/"थांब", confirmation pauses, safe alternatives, and deletable task history.
+ * Autonomous Agent Mode task runner powered by Jarvis's direct Android tools AND safe Accessibility
+ * UI automation (inspect, tap, find_and_tap, long_press, type_text, scroll, swipe, press_key, wait).
+ * Runs complex multi-step workflows end-to-end without asking after every step, pausing ONLY for
+ * OS permissions, blocked banking/password apps, or mandatory high-risk confirmations.
  */
 class AgentTaskRunner(
     private val preferences: JarvisPreferences,
@@ -101,7 +101,8 @@ class AgentTaskRunner(
                             addProperty(
                                 "text",
                                 buildString {
-                                    append("Complete this goal using ONLY the provided app tools (no screen tapping/Accessibility).\n")
+                                    append("Complete this goal completely end-to-end using direct Android tools first, and safe screen control (inspect_screen, find_and_tap, tap, type_text, scroll, swipe, press_key, wait) whenever needed inside apps.\n")
+                                    append("Do NOT ask the user between normal steps—pause ONLY for OS permissions, blocked banking/password screens, or mandatory confirmation (sending/calling/deleting/paying).\n")
                                     append("First call set_plan(steps) so the user sees your plan on screen, then run each step, check results, and finish with task_done(summary) reporting what was done, what failed, and why.\n")
                                     append("Goal: ").append(cleanGoal)
                                     if (userConfirmed) {
@@ -324,8 +325,33 @@ class AgentTaskRunner(
                             )
                         }
 
-                        if (errCode == "blocked_sensitive_app" || errCode == "blocked_restricted_permission") {
-                            val blockedMsg = "Stopped for safety: cannot touch restricted app or system permission."
+                        if (errCode in PERMISSION_PAUSE_ERRORS) {
+                            val permMsg = resp.get("message")?.asString?.takeIf { it.isNotBlank() }
+                                ?: when (errCode) {
+                                    "accessibility_off" -> "Please enable Jarvis in Accessibility settings so I can control your phone, then tell me to continue."
+                                    "write_settings_permission_needed" -> "Please allow 'Modify system settings' for Jarvis, then tell me to continue."
+                                    "dnd_permission_needed" -> "Please allow Do Not Disturb access for Jarvis, then tell me to continue."
+                                    else -> "Please grant the Android permission shown on screen, then tell me to continue."
+                                }
+                            updateStepState(stepIndex, StepState.SKIPPED, "needs permission")
+                            historySteps.add(TaskHistoryStep(label, "skipped", permMsg))
+                            return@withContext finishAndRecord(
+                                goal = cleanGoal,
+                                ok = false,
+                                status = if (doneItems.isNotEmpty()) "partial" else "failed",
+                                summary = permMsg,
+                                stepsExecuted = stepsExecuted,
+                                doneItems = doneItems,
+                                failedItems = failedItems + "$label ($errCode)",
+                                historySteps = historySteps,
+                                needsConfirmation = false,
+                                error = errCode
+                            )
+                        }
+
+                        if (errCode == "blocked_sensitive_app" || errCode == "blocked_restricted_permission" || errCode == "blocked_sensitive_input") {
+                            val blockedMsg = resp.get("message")?.asString?.takeIf { it.isNotBlank() }
+                                ?: "Stopped for safety: cannot touch restricted app, password field, or system permission."
                             updateStepState(stepIndex, StepState.FAILED, errCode)
                             historySteps.add(TaskHistoryStep(label, "failed", errCode))
                             failedItems.add("$label ($errCode)")
@@ -567,19 +593,29 @@ class AgentTaskRunner(
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val PLANNER_MODELS = listOf("gemini-2.5-flash", "gemini-2.0-flash")
-        private const val MAX_AGENT_TURNS = 12
+        private const val MAX_AGENT_TURNS = 25
+        private val PERMISSION_PAUSE_ERRORS = setOf(
+            "permission_required",
+            "accessibility_off",
+            "write_settings_permission_needed",
+            "dnd_permission_needed"
+        )
         private val CONFIRMABLE_TOOLS = setOf(
             "send_whatsapp_message",
             "send_sms",
             "call_contact",
             "delete_note",
             "delete_routine",
-            "forget_memory"
+            "forget_memory",
+            "tap",
+            "find_and_tap"
         )
         private val LEARNABLE_ROUTINE_TOOLS = setOf(
             "set_alarm",
             "set_timer",
             "set_volume",
+            "set_brightness",
+            "set_dnd",
             "set_flashlight",
             "media_control",
             "play_music",
@@ -591,10 +627,19 @@ class AgentTaskRunner(
 
         fun humanLabelFor(tool: String, args: JsonObject): String = when (tool) {
             "open_app" -> "Open ${args.get("name")?.asString ?: "app"}"
+            "open_app_settings" -> "Open ${args.get("name")?.asString ?: "app"} info"
+            "list_installed_apps" -> "Check installed apps"
             "set_volume" -> "Set ${args.get("stream")?.asString ?: "media"} volume to ${args.get("level")?.asInt ?: 0}%"
+            "set_brightness" -> "Set brightness to ${args.get("level")?.asInt ?: 50}%"
+            "set_dnd" -> if (args.get("enabled")?.asBoolean == true) "Turn DND on" else "Turn DND off"
             "set_flashlight" -> if (args.get("enabled")?.asBoolean == true) "Turn flashlight on" else "Turn flashlight off"
             "set_alarm" -> "Set alarm ${args.get("hour")?.asInt ?: 0}:${"%02d".format(args.get("minute")?.asInt ?: 0)}"
             "set_timer" -> "Start ${args.get("seconds")?.asInt ?: 0}s timer"
+            "set_clipboard" -> "Copy text to clipboard"
+            "get_clipboard" -> "Read clipboard"
+            "share_text" -> "Open share sheet"
+            "draft_email" -> "Draft email \"${args.get("subject")?.asString?.take(22) ?: ""}\"".trim()
+            "create_calendar_event" -> "Calendar event \"${args.get("title")?.asString?.take(22) ?: "event"}\""
             "create_note" -> "Save note \"${args.get("title")?.asString?.take(24) ?: "note"}\""
             "list_notes" -> "Check notes"
             "delete_note" -> "Delete note \"${args.get("id_or_title")?.asString?.take(20) ?: ""}\""
@@ -615,6 +660,15 @@ class AgentTaskRunner(
             "delete_routine" -> "Delete routine ${args.get("name")?.asString ?: ""}".trim()
             "read_notifications" -> "Read notifications"
             "read_screen" -> "Read current screen"
+            "inspect_screen" -> "Inspect screen controls"
+            "tap" -> "Tap ${args.get("text")?.asString ?: args.get("label")?.asString ?: "control"}"
+            "find_and_tap" -> "Find & tap \"${args.get("text")?.asString?.take(24) ?: "item"}\""
+            "long_press" -> "Long press ${args.get("text")?.asString ?: "control"}"
+            "type_text" -> "Type \"${args.get("text")?.asString?.take(24) ?: "text"}\""
+            "scroll" -> "Scroll ${args.get("direction")?.asString ?: "down"}"
+            "swipe" -> "Swipe screen"
+            "press_key" -> "Press ${args.get("key")?.asString ?: "key"}"
+            "wait" -> "Wait for screen to settle"
             "start_screen_vision" -> "Start Screen Vision"
             "stop_screen_vision" -> "Stop Screen Vision"
             "analyze_screen" -> "Analyze current screen"
@@ -624,24 +678,29 @@ class AgentTaskRunner(
             else -> tool.replace('_', ' ')
         }
 
-        private const val AGENT_SYSTEM_PROMPT = """You are Jarvis Agent Mode on Android.
-Your job is to complete the user's goal end-to-end using ONLY the provided app tools (function calling).
+        private const val AGENT_SYSTEM_PROMPT = """You are Jarvis Agent Mode on Android with FULL autonomous phone control.
+Your job is to complete ANY user goal end-to-end without asking the user between normal steps.
 You understand Marathi, Hindi, Hinglish, and English (e.g. "उद्या सकाळी ७ चा अलार्म लाव आणि अभ्यासाची नोट बनव").
 
-STRICT RULES:
+WORKFLOW RULES:
 1. FIRST call set_plan(steps) with a clear short ordered list so the user sees your plan on screen.
-2. Accessibility is STRICTLY READ-ONLY: never tap, type, or scroll in other apps. Call read_screen() ONLY when the user's command needs current screen context (it waits for loading spinners to finish and falls back to EN/Devanagari OCR). Never guess protected or unreadable screen contents.
-3. Use direct app tools (read_screen, set_alarm, set_timer, create_note, list_notes, delete_note, play_music, list_music_apps, set_music_app, media_control, set_volume, set_flashlight, navigate_to, open_system_setting, get_device_status, answer_with_search, calculate, run_routine, save_routine, send_whatsapp_message, send_sms, call_contact, start_screen_vision, stop_screen_vision, analyze_screen, save_memory, recall_memories, forget_memory, open_app).
+2. Prefer fast native Android tools first whenever one exists:
+   set_alarm, set_timer, create_note, list_notes, delete_note, play_music, list_music_apps, set_music_app, media_control, set_volume, set_brightness, set_dnd, set_flashlight, navigate_to, open_system_setting, open_app, open_app_settings, list_installed_apps, set_clipboard, get_clipboard, share_text, draft_email, create_calendar_event, get_device_status, answer_with_search, calculate, run_routine, save_routine, send_whatsapp_message, send_sms, call_contact, read_notifications, save_memory, recall_memories, forget_memory.
+3. For ANY in-app UI workflow where no direct intent completes the task, use Accessibility screen control autonomously:
+   - inspect_screen() to see numbered interactive elements (automatically waits for loading to settle).
+   - find_and_tap(text) to auto-scroll and click matching buttons/rows/items.
+   - tap(element/text/x,y), long_press, type_text(text, submit=true/false), scroll(down/up/left/right), swipe, press_key(back/home/recents/notifications/quick_settings/lock_screen/screenshot), and wait().
+   - read_screen() when you need full readable text (with EN/Devanagari OCR fallback).
 4. Check every tool result before deciding the next step:
-   - For play_music: if error="music_app_not_set", tell the user which music apps are installed and ask once which one to remember (do NOT guess!).
-   - For play_music: if auto_started=false (e.g. YouTube or search page opened), tell the user honestly to tap a song — NEVER claim it is playing.
-5. Safety confirmations are mandatory:
-   - Always pause and ask BEFORE sending messages, calling, deleting notes/routines/memories, or spending money.
-   - If a tool returns confirmation_required, STOP immediately and ask the user that confirmation question.
-   - Never open Chrome or a browser automatically to answer questions; always use answer_with_search.
-   - Never touch banking, payment, UPI, wallet, authenticator, or password apps.
-6. If a tool fails, try ONE safe alternative tool if appropriate; otherwise note the failure and exact reason.
-7. If the user corrects or changes the task mid-run, adapt immediately to the updated instructions.
-8. Finish with task_done(summary) clearly stating: what was done, what failed (if anything), and why. Reply in the user's language (Marathi/Hindi/English)."""
+   - For play_music: if error="music_app_not_set", tell the user which music apps are installed and ask once which one to remember.
+   - For play_music: if auto_started=false, you may inspect_screen/tap the matching song when appropriate, or tell the user clearly if tapping failed. NEVER claim playback started unless confirmed.
+5. INTERACT WITH THE USER ONLY WHEN REQUIRED:
+   - If a permission popup appears (permission_required, accessibility_off, write_settings_permission_needed, dnd_permission_needed), STOP immediately and tell the user which permission to grant.
+   - Always pause and ask BEFORE sending messages, calling someone, deleting notes/routines/memories, buying, paying, or booking. If a tool returns confirmation_required, STOP and ask that exact yes/no question.
+   - Never open Chrome/browser automatically to answer research questions; use answer_with_search.
+   - Never touch banking, payment, UPI, wallet, authenticator, or password-manager apps, and never read or type into password/PIN/OTP/card fields.
+6. If a step fails (e.g. element not found or wrong screen), inspect_screen, scroll, or try ONE sensible alternative automatically before giving up.
+7. If the user corrects or changes the task mid-run, adapt immediately.
+8. Finish with task_done(summary) clearly stating what was done, what failed (if anything), and why. Reply in the user's language (Marathi/Hindi/English)."""
     }
 }

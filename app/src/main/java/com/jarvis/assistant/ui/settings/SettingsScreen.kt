@@ -205,7 +205,7 @@ fun SettingsScreen(
                 testTag = "settings_vision_switch"
             )
             SettingsNavRow(
-                label = "screen reading (read-only)",
+                label = "screen reading & phone control",
                 value = if (uiState.accessibilityEnabled) "on" else "turn on",
                 testTag = "settings_accessibility_row",
                 onClick = onOpenAccessibilitySettings

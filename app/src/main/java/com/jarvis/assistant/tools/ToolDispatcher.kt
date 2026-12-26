@@ -30,7 +30,7 @@ data class ToolOutcome(
     val shouldCloseSession: Boolean = false
 )
 
-/** Routes all Gemini Live and Agent Mode tool calls without Accessibility or tapping in other apps. */
+/** Routes all Gemini Live and Agent Mode tool calls including safe Accessibility UI automation and native device controls. */
 class ToolDispatcher(
     private val context: Context,
     private val preferences: JarvisPreferences,
@@ -49,6 +49,7 @@ class ToolDispatcher(
     private val onVoiceUpdated: (VoiceOption) -> Unit = {}
 ) {
     private val deviceExecutor = DeviceToolExecutor(context)
+    private val screenExecutor = ScreenToolExecutor(planner)
     private val localMusicExecutor by lazy {
         musicExecutor ?: MusicToolExecutor(context, appPrefsStore ?: AppPreferencesStore(context))
     }
@@ -113,16 +114,29 @@ class ToolDispatcher(
             "media_control" -> ToolOutcome(deviceExecutor.mediaControl(args))
             "set_volume" -> ToolOutcome(deviceExecutor.setVolume(args))
             "set_flashlight" -> ToolOutcome(deviceExecutor.setFlashlight(args))
+            "set_brightness" -> ToolOutcome(deviceExecutor.setScreenBrightness(args))
+            "set_dnd" -> ToolOutcome(deviceExecutor.setDndMode(args))
             "open_app" -> handleOpenApp(args)
+            "open_app_settings" -> ToolOutcome(deviceExecutor.openAppSettings(args))
+            "list_installed_apps" -> ToolOutcome(deviceExecutor.listInstalledApps(args))
+            "set_clipboard" -> ToolOutcome(deviceExecutor.setClipboard(args))
+            "get_clipboard" -> ToolOutcome(deviceExecutor.getClipboard())
+            "share_text" -> ToolOutcome(deviceExecutor.shareText(args))
+            "draft_email" -> ToolOutcome(deviceExecutor.draftEmail(args))
+            "create_calendar_event" -> ToolOutcome(deviceExecutor.createCalendarEvent(args))
             "read_screen" -> handleReadScreen()
+            "inspect_screen" -> ToolOutcome(screenExecutor.inspectScreen(args))
+            "tap" -> ToolOutcome(screenExecutor.tap(args))
+            "find_and_tap" -> ToolOutcome(screenExecutor.findAndTap(args))
+            "long_press" -> ToolOutcome(screenExecutor.longPress(args))
+            "type_text" -> ToolOutcome(screenExecutor.typeText(args))
+            "scroll" -> ToolOutcome(screenExecutor.scroll(args))
+            "swipe" -> ToolOutcome(screenExecutor.swipe(args))
+            "press_key" -> ToolOutcome(screenExecutor.pressKey(args))
+            "wait" -> ToolOutcome(screenExecutor.waitForScreen(args))
             "start_screen_vision" -> handleStartScreenVision()
             "stop_screen_vision" -> handleStopScreenVision()
             "analyze_screen" -> handleAnalyzeScreen(args)
-            "inspect_screen", "tap", "type_text", "scroll", "press_key", "wait" -> ToolOutcome(JsonObject().apply {
-                addProperty("ok", false)
-                addProperty("error", "read_only_accessibility_only")
-                addProperty("message", "Jarvis Accessibility is strictly read-only (never taps, types, or scrolls in other apps). Call read_screen to read the current screen.")
-            })
             "task_done" -> {
                 val summary = args.get("summary")?.asString.orEmpty()
                 planner.markDone(summary)
@@ -478,7 +492,7 @@ class ToolDispatcher(
                 addProperty("protected_or_unreadable", false)
                 addProperty(
                     "message",
-                    "Read-only Accessibility screen reading is turned off. Ask the user to enable Jarvis in Accessibility settings."
+                    "Jarvis Accessibility is turned off. Ask the user to enable Jarvis in Accessibility settings."
                 )
             })
         val result = service.captureStableScreen()
@@ -771,7 +785,10 @@ class ToolDispatcher(
         private const val STEP_PACE_MS = 220L
         private val NON_RETRYABLE_ERRORS = setOf(
             "confirmation_required",
+            "permission_required",
+            "write_settings_permission_needed",
             "blocked_sensitive_app",
+            "blocked_sensitive_input",
             "blocked_restricted_permission",
             "accessibility_disabled_by_policy",
             "notification_reader_off",

@@ -267,9 +267,156 @@ object ToolDeclarations {
             ))
             add(decl(
                 "read_screen",
-                "Reads all visible non-Jarvis windows on the current screen (READ-ONLY — never taps or types). Waits up to 8s until loading spinners disappear and text stabilizes. Skips password/sensitive fields and falls back to on-device English + Devanagari OCR if needed. Call ONLY when the user's command needs current screen context.",
+                "Reads all visible non-Jarvis text on the current screen (waits up to 8s for loading spinners to stop, skips passwords, falls back to EN/Devanagari OCR). Use for reading, summarizing, or answering questions about what is visible.",
                 props(),
                 emptyList()
+            ))
+            add(decl(
+                "inspect_screen",
+                "Captures numbered interactive UI elements (buttons, inputs, toggles, labels, bounds) on the current non-Jarvis screen after waiting for loading to settle. Call before tapping/typing by element ID.",
+                props("timeout_ms" to intProp("Optional stability wait timeout in ms (500-8000, default 3500).")),
+                emptyList()
+            ))
+            add(decl(
+                "tap",
+                "Taps a UI element on screen by element ID, text label, OR normalized x/y coordinates (0.0-1.0). Automatically enforces safety blocks on banking/UPI apps, password fields, permission popups, and confirmation actions.",
+                props(
+                    "element" to intProp("Optional element ID from inspect_screen."),
+                    "label" to strProp("Optional expected label for safety verification when using element ID."),
+                    "text" to strProp("Optional visible text or content description to find and tap automatically."),
+                    "x" to numProp("Optional normalized X coordinate (0.0-1.0) fallback for custom canvas buttons."),
+                    "y" to numProp("Optional normalized Y coordinate (0.0-1.0) fallback for custom canvas buttons."),
+                    "user_confirmed" to boolProp("True ONLY after the user explicitly confirms tapping a send/pay/buy/delete action.")
+                ),
+                emptyList()
+            ))
+            add(decl(
+                "find_and_tap",
+                "Automatically scrolls down/up searching for an element matching text, then taps it as soon as it appears. Ideal for multi-step navigation inside Settings or apps.",
+                props(
+                    "text" to strProp("Visible label or content description to find and tap."),
+                    "direction" to strProp("Scroll direction: down (default) or up."),
+                    "max_scrolls" to intProp("Maximum scroll attempts (1-8, default 4)."),
+                    "user_confirmed" to boolProp("True ONLY after the user explicitly confirms a send/pay/buy/delete action.")
+                ),
+                listOf("text")
+            ))
+            add(decl(
+                "long_press",
+                "Long-presses an element by ID or visible text to open context menus or selection mode.",
+                props(
+                    "element" to intProp("Optional element ID from inspect_screen."),
+                    "text" to strProp("Optional visible text to long-press.")
+                ),
+                emptyList()
+            ))
+            add(decl(
+                "type_text",
+                "Types text into a non-sensitive input box (with clipboard paste fallback) and optionally presses Enter/Search. Never touches password, PIN, OTP, or card fields.",
+                props(
+                    "element" to intProp("Optional input element ID from inspect_screen."),
+                    "label" to strProp("Optional input label/hint to match automatically."),
+                    "text" to strProp("Text to type."),
+                    "submit" to boolProp("If true, presses IME Enter/Search after typing.")
+                ),
+                listOf("text")
+            ))
+            add(decl(
+                "scroll",
+                "Scrolls the current screen or list in a direction (node scroll with smooth swipe fallback).",
+                props("direction" to strProp("One of: down, up, left, right.")),
+                listOf("direction")
+            ))
+            add(decl(
+                "swipe",
+                "Performs a custom touch swipe using normalized 0.0-1.0 screen coordinates.",
+                props(
+                    "start_x" to numProp("Start X (0.0-1.0)."),
+                    "start_y" to numProp("Start Y (0.0-1.0)."),
+                    "end_x" to numProp("End X (0.0-1.0)."),
+                    "end_y" to numProp("End Y (0.0-1.0)."),
+                    "duration_ms" to intProp("Optional duration in ms (80-1200, default 320).")
+                ),
+                listOf("start_x", "start_y", "end_x", "end_y")
+            ))
+            add(decl(
+                "press_key",
+                "Presses a global Android navigation or system action key.",
+                props("key" to strProp("One of: back, home, recents, notifications, quick_settings, lock_screen, screenshot, power_dialog.")),
+                listOf("key")
+            ))
+            add(decl(
+                "wait",
+                "Waits until the current screen finishes loading and stabilizes, then returns an updated interactive snapshot.",
+                props("timeout_ms" to intProp("Max wait in ms (300-8000, default 2500).")),
+                emptyList()
+            ))
+            add(decl(
+                "list_installed_apps",
+                "Lists installed non-blocked launchable app names and packages matching an optional keyword.",
+                props("query" to strProp("Optional search filter. Leave empty to list up to 40 apps.")),
+                emptyList()
+            ))
+            add(decl(
+                "open_app_settings",
+                "Opens Android's App Info screen for an app (useful for permissions, storage, or force-stop).",
+                props("name" to strProp("App display name or package name.")),
+                listOf("name")
+            ))
+            add(decl(
+                "set_clipboard",
+                "Copies plain text to the Android clipboard.",
+                props("text" to strProp("Text to copy.")),
+                listOf("text")
+            ))
+            add(decl(
+                "get_clipboard",
+                "Reads plain text from the Android clipboard (skips OTP/password/card data).",
+                props(),
+                emptyList()
+            ))
+            add(decl(
+                "share_text",
+                "Opens the Android Share sheet with prepared plain text.",
+                props(
+                    "text" to strProp("Text content to share."),
+                    "title" to strProp("Optional chooser title.")
+                ),
+                listOf("text")
+            ))
+            add(decl(
+                "draft_email",
+                "Opens the user's email app with a pre-filled draft (recipient, subject, body). Always confirm before sending.",
+                props(
+                    "to" to strProp("Recipient email address."),
+                    "subject" to strProp("Email subject."),
+                    "body" to strProp("Email body.")
+                ),
+                listOf("subject", "body")
+            ))
+            add(decl(
+                "create_calendar_event",
+                "Opens the Calendar app pre-filled with an event draft.",
+                props(
+                    "title" to strProp("Event title."),
+                    "start_time_ms" to intProp("Optional start epoch timestamp in milliseconds."),
+                    "end_time_ms" to intProp("Optional end epoch timestamp in milliseconds."),
+                    "description" to strProp("Optional event notes."),
+                    "location" to strProp("Optional event location.")
+                ),
+                listOf("title")
+            ))
+            add(decl(
+                "set_brightness",
+                "Sets screen brightness percentage (1-100). If 'Modify system settings' permission is not granted yet, opens that screen and pauses for user permission.",
+                props("level" to intProp("Brightness percent (1-100).")),
+                listOf("level")
+            ))
+            add(decl(
+                "set_dnd",
+                "Turns Do Not Disturb mode on or off. If DND access permission is not granted yet, opens that screen and pauses for user permission.",
+                props("enabled" to boolProp("True to enable DND, false to disable.")),
+                listOf("enabled")
             ))
             add(decl(
                 "start_screen_vision",
@@ -285,7 +432,7 @@ object ToolDeclarations {
             ))
             add(decl(
                 "analyze_screen",
-                "Captures ONE single frame on demand (only if Screen Vision is already active) and asks Gemini to explain, translate, summarise, or guide. Never taps or types in other apps and never saves screenshots.",
+                "Captures ONE single frame on demand (only if Screen Vision is already active) and asks Gemini to explain, translate, summarise, or guide. Never saves screenshots.",
                 props("question" to strProp("What to explain, translate, summarise, or answer from the current screen.")),
                 listOf("question")
             ))
@@ -367,6 +514,11 @@ object ToolDeclarations {
 
     private fun intProp(desc: String): JsonObject = JsonObject().apply {
         addProperty("type", "INTEGER")
+        addProperty("description", desc)
+    }
+
+    private fun numProp(desc: String): JsonObject = JsonObject().apply {
+        addProperty("type", "NUMBER")
         addProperty("description", desc)
     }
 

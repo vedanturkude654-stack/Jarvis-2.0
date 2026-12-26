@@ -16,13 +16,21 @@ object SafetyPolicy {
     )
 
     private val SENSITIVE_FIELD_TOKENS = listOf(
-        "password", "passcode", "pin", "cvv", "cvc", "card number", "credit card",
+        "password", "passcode", "pin", "otp", "cvv", "cvc", "card number", "credit card",
         "debit card", "routing number", "ssn", "aadhaar", "pan number", "secret key"
     )
 
     private val CONFIRM_ACTION_TOKENS = listOf(
         "send", "post", "publish", "buy", "pay", "checkout", "purchase",
-        "book", "reserve", "order", "delete", "remove permanently", "uninstall", "transfer"
+        "book", "reserve", "order", "delete", "remove permanently", "uninstall", "transfer",
+        "पाठवा", "भेजें", "हटवा", "मिटाएं", "खरीदें", "पेमेंट"
+    )
+
+    private val PERMISSION_DIALOG_PACKAGES = listOf(
+        "permissioncontroller",
+        "packageinstaller",
+        "com.google.android.permissioncontroller",
+        "com.android.permissioncontroller"
     )
 
     fun isBlockedApp(packageName: String, appLabel: String = ""): Boolean {
@@ -44,19 +52,30 @@ object SafetyPolicy {
         }
     }
 
+    fun isRuntimePermissionDialog(packageName: String): Boolean {
+        val pkg = packageName.lowercase()
+        return PERMISSION_DIALOG_PACKAGES.any { pkg.contains(it) }
+    }
+
     fun isRestrictedPermissionTap(snapshot: ScreenSnapshot, element: ScreenElement): Boolean {
         val combined = "${snapshot.packageName} ${snapshot.elements.joinToString(" ") { it.label }}".lowercase()
         val target = element.label.lowercase()
         val isAllowAction = target == "allow" || target == "enable" || target == "turn on" ||
-            target == "grant" || target == "ok" || target == "activate"
+            target == "grant" || target == "ok" || target == "activate" ||
+            target.contains("while using") || target.contains("only this time")
         if (!isAllowAction) return false
-        return BLOCKED_PERMISSION_TOKENS.any { combined.contains(it) }
+        return isRuntimePermissionDialog(snapshot.packageName) ||
+            BLOCKED_PERMISSION_TOKENS.any { combined.contains(it) }
     }
 
     fun requiresUserConfirmation(label: String): Boolean {
         val normalized = label.trim().lowercase()
         return CONFIRM_ACTION_TOKENS.any { token ->
-            Regex("\\b${Regex.escape(token)}\\b").containsMatchIn(normalized)
+            if (token.any { it.code > 127 }) {
+                normalized.contains(token)
+            } else {
+                Regex("\\b${Regex.escape(token)}\\b").containsMatchIn(normalized)
+            }
         }
     }
 }

@@ -2,6 +2,9 @@ package com.jarvis.assistant.tools
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -12,16 +15,22 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Handler
+import android.os.Looper
 import android.provider.AlarmClock
+import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.view.KeyEvent
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.jarvis.assistant.planner.SafetyPolicy
+import kotlinx.coroutines.suspendCancellableCoroutine
 import java.text.DecimalFormat
+import kotlin.coroutines.resume
 
-/** Executes direct Android intents, deep links, status queries, and hardware controls without UI tapping. */
+/** Executes direct Android intents, deep links, status queries, clipboard, calendar, email, DND, brightness, and hardware controls. */
 class DeviceToolExecutor(context: Context) {
 
     private val appContext = context.applicationContext
@@ -411,6 +420,218 @@ class DeviceToolExecutor(context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         } ?: return err("cannot_launch_app")
         return startIntent(launch, "opened_$label")
+    }
+
+    /** Opens an app's Android App Info page (permissions, storage, notifications). */
+    fun openAppSettings(args: JsonObject): JsonObject {
+        val query = args.get("name")?.asString?.trim().orEmpty()
+        if (query.isBlank()) return err("missing app name")
+        val pm = appContext.packageManager
+        val candidates = pm.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+            0
+        )
+        val lowered = query.lowercase()
+        val match = candidates.firstOrNull {
+            val label = it.loadLabel(pm).toString().lowercase()
+            val pkg = it.activityInfo.packageName.lowercase()
+            label == lowered || pkg == lowered || label.contains(lowered) || pkg.contains(lowered)
+        } ?: return err("app_not_found")
+        val pkg = match.activityInfo.packageName
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return startIntent(intent, "opened_app_settings")
+    }
+
+    /** Lists installed launchable apps matching an optional keyword (excludes blocked banking/UPI apps). */
+    fun listInstalledApps(args: JsonObject): JsonObject {
+        val query = args.get("query")?.asString?.lowercase()?.trim().orEmpty()
+        val pm = appContext.packageManager
+        val candidates = pm.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+            0
+        )
+        val items = candidates
+            .mapNotNull { info ->
+                val pkg = info.activityInfo.packageName
+                val label = info.loadLabel(pm).toString().trim()
+                if (pkg == appContext.packageName || SafetyPolicy.isBlockedApp(pkg, label)) return@mapNotNull null
+                if (query.isNotEmpty() && !label.lowercase().contains(query) && !pkg.lowercase().contains(query)) return@mapNotNull null
+                label to pkg
+            }
+            .distinctBy { it.second }
+            .sortedBy { it.first.lowercase() }
+            .take(40)
+
+        val arr = JsonArray()
+        items.forEach { (label, pkg) ->
+            arr.add(JsonObject().apply {
+                addProperty("name", label)
+                addProperty("package", pkg)
+            })
+        }
+        return JsonObject().apply {
+            addProperty("ok", true)
+            add("apps", arr)
+            addProperty("count", arr.size())
+        }
+    }
+
+    /** Copies text to the Android clipboard on the main thread (never logs the text). */
+    suspend fun setClipboard(args: JsonObject): JsonObject {
+        val text = args.get("text")?.asString ?: return err("missing text")
+        val copied = suspendCancellableCoroutine<Boolean> { cont ->
+            Handler(Looper.getMainLooper()).post {
+                val ok = runCatching {
+                    val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("jarvis_clipboard", text))
+                    true
+                }.getOrDefault(false)
+                if (cont.isActive) cont.resume(ok)
+            }
+        }
+        return if (copied) ok("clipboard_updated") else err("clipboard_failed")
+    }
+
+    /** Reads plain text from the clipboard (skips likely secrets/cards/OTPs, never logs content). */
+    suspend fun getClipboard(): JsonObject {
+        val raw = suspendCancellableCoroutine<String?> { cont ->
+            Handler(Looper.getMainLooper()).post {
+                val text = runCatching {
+                    val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val item = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                    item?.coerceToText(appContext)?.toString()
+                }.getOrNull()
+                if (cont.isActive) cont.resume(text)
+            }
+        }
+        if (raw.isNullOrBlank()) return err("clipboard_empty")
+        val lower = raw.lowercase()
+        val looksSensitive = lower.contains("otp") || lower.contains("password") || lower.contains("cvv") ||
+            Regex("\\b\\d{13,19}\\b").containsMatchIn(raw.replace(" ", "").replace("-", ""))
+        if (looksSensitive) {
+            return JsonObject().apply {
+                addProperty("ok", false)
+                addProperty("error", "clipboard_sensitive")
+                addProperty("message", "Clipboard looks like it contains sensitive data (OTP/password/card), so I won't read it.")
+            }
+        }
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("text", raw.take(2_000))
+        }
+    }
+
+    /** Opens the Android Share sheet with prepared text. */
+    fun shareText(args: JsonObject): JsonObject {
+        val text = args.get("text")?.asString?.trim().orEmpty()
+        if (text.isBlank()) return err("missing text")
+        val title = args.get("title")?.asString?.trim().orEmpty().ifEmpty { "Share" }
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        val chooser = Intent.createChooser(send, title).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return startIntent(chooser, "share_sheet_opened")
+    }
+
+    /** Opens an email composer pre-filled with recipient, subject, and body (never auto-sends). */
+    fun draftEmail(args: JsonObject): JsonObject {
+        val to = args.get("to")?.asString?.trim().orEmpty()
+        val subject = args.get("subject")?.asString?.trim().orEmpty()
+        val body = args.get("body")?.asString?.trim().orEmpty()
+        val intent = Intent(Intent.ACTION_SENDTO).apply {
+            data = Uri.parse("mailto:${Uri.encode(to)}")
+            if (subject.isNotEmpty()) putExtra(Intent.EXTRA_SUBJECT, subject)
+            if (body.isNotEmpty()) putExtra(Intent.EXTRA_TEXT, body)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return startIntent(intent, "email_draft_opened")
+    }
+
+    /** Opens Calendar with a pre-filled event draft (user taps Save or Jarvis can guide). */
+    fun createCalendarEvent(args: JsonObject): JsonObject {
+        val title = args.get("title")?.asString?.trim().orEmpty()
+        if (title.isBlank()) return err("missing title")
+        val startMs = args.get("start_time_ms")?.asLong ?: (System.currentTimeMillis() + 3_600_000L)
+        val endMs = args.get("end_time_ms")?.asLong ?: (startMs + 3_600_000L)
+        val description = args.get("description")?.asString?.trim().orEmpty()
+        val location = args.get("location")?.asString?.trim().orEmpty()
+
+        val intent = Intent(Intent.ACTION_INSERT).apply {
+            data = CalendarContract.Events.CONTENT_URI
+            putExtra(CalendarContract.Events.TITLE, title)
+            putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMs)
+            putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMs)
+            if (description.isNotEmpty()) putExtra(CalendarContract.Events.DESCRIPTION, description)
+            if (location.isNotEmpty()) putExtra(CalendarContract.Events.EVENT_LOCATION, location)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return startIntent(intent, "calendar_draft_opened")
+    }
+
+    /** Sets screen brightness (0-100%) if WRITE_SETTINGS is granted; otherwise opens the permission screen. */
+    fun setScreenBrightness(args: JsonObject): JsonObject {
+        val levelPct = args.get("level")?.asInt?.coerceIn(1, 100) ?: return err("missing level")
+        if (!Settings.System.canWrite(appContext)) {
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                Uri.parse("package:${appContext.packageName}")
+            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            runCatching { appContext.startActivity(permIntent) }
+            return JsonObject().apply {
+                addProperty("ok", false)
+                addProperty("error", "write_settings_permission_needed")
+                addProperty("message", "Please enable 'Modify system settings' for Jarvis so I can change brightness.")
+            }
+        }
+        return runCatching {
+            Settings.System.putInt(
+                appContext.contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+            )
+            val value = ((levelPct / 100f) * 255f).toInt().coerceIn(1, 255)
+            Settings.System.putInt(appContext.contentResolver, Settings.System.SCREEN_BRIGHTNESS, value)
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("brightness_percent", levelPct)
+                addProperty("status", "brightness_${levelPct}")
+            }
+        }.getOrElse { err("brightness_failed") }
+    }
+
+    /** Turns Do Not Disturb on or off if Notification Policy Access is granted; otherwise opens the permission screen. */
+    fun setDndMode(args: JsonObject): JsonObject {
+        val enabled = args.get("enabled")?.asBoolean ?: return err("missing enabled")
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (!nm.isNotificationPolicyAccessGranted) {
+            val permIntent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { appContext.startActivity(permIntent) }
+            return JsonObject().apply {
+                addProperty("ok", false)
+                addProperty("error", "dnd_permission_needed")
+                addProperty("message", "Please grant Do Not Disturb access to Jarvis so I can toggle DND.")
+            }
+        }
+        val filter = if (enabled) {
+            NotificationManager.INTERRUPTION_FILTER_PRIORITY
+        } else {
+            NotificationManager.INTERRUPTION_FILTER_ALL
+        }
+        return runCatching {
+            nm.setInterruptionFilter(filter)
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("dnd", if (enabled) "on" else "off")
+                addProperty("status", if (enabled) "dnd_on" else "dnd_off")
+            }
+        }.getOrElse { err("dnd_failed") }
     }
 
     private fun lookupContactNumber(name: String): String? {
