@@ -96,6 +96,31 @@ class MemoryStore(
     }
 
     @Synchronized
+    fun updateMemory(id: String, category: MemoryCategory, key: String, value: String): Boolean {
+        val cleanKey = key.trim().replace(Regex("\\s+"), " ").take(48)
+        val cleanVal = value.trim().replace(Regex("\\s+"), " ").take(200)
+        if (cleanKey.isBlank() || cleanVal.isBlank()) return false
+        if (isSensitiveContent(cleanKey) || isSensitiveContent(cleanVal)) return false
+        val idx = _memories.value.indexOfFirst { it.id == id }
+        if (idx < 0) return false
+        val updated = _memories.value.toMutableList()
+        updated[idx] = updated[idx].copy(
+            category = category,
+            key = cleanKey,
+            value = cleanVal,
+            source = "manual",
+            updatedAtMs = System.currentTimeMillis()
+        )
+        val sorted = updated.sortedByDescending { it.updatedAtMs }
+        _memories.value = sorted
+        persistMemories(sorted)
+        if (category == MemoryCategory.FACT && cleanKey.equals("name", ignoreCase = true)) {
+            onNameLearned(cleanVal)
+        }
+        return true
+    }
+
+    @Synchronized
     fun deleteMemory(id: String) {
         val updated = _memories.value.filterNot { it.id == id }
         _memories.value = updated

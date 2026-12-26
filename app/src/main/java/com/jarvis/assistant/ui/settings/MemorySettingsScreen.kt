@@ -46,14 +46,19 @@ import com.jarvis.assistant.memory.MemoryItem
 import com.jarvis.assistant.ui.theme.JarvisStatusStyle
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 
-/** Privacy-safe encrypted memory dashboard to view, add, filter, pause learning, and clear learned facts. */
+/** Privacy-safe encrypted memory & preferences dashboard to view, edit, add, filter, and delete everything remembered. */
 @Composable
 fun MemorySettingsScreen(
     memories: List<MemoryItem>,
     recentTurns: List<ConversationTurn>,
     learningEnabled: Boolean,
+    preferredMusicApp: String? = null,
+    installedMusicApps: List<String> = emptyList(),
+    onSelectMusicApp: (String) -> Unit = {},
+    onClearMusicApp: () -> Unit = {},
     onToggleLearning: (Boolean) -> Unit,
     onAddMemory: (MemoryCategory, String, String) -> Boolean,
+    onEditMemory: (String, MemoryCategory, String, String) -> Boolean = { _, _, _, _ -> false },
     onDeleteMemory: (String) -> Unit,
     onClearMemories: () -> Unit,
     onClearHistory: () -> Unit,
@@ -66,6 +71,7 @@ fun MemorySettingsScreen(
     var newCategory by remember { mutableStateOf(MemoryCategory.PREFERENCE) }
     var newKey by remember { mutableStateOf("") }
     var newValue by remember { mutableStateOf("") }
+    var editingId by remember { mutableStateOf<String?>(null) }
     var feedback by remember { mutableStateOf<String?>(null) }
     var showHistory by remember { mutableStateOf(false) }
 
@@ -86,7 +92,7 @@ fun MemorySettingsScreen(
                 .widthIn(max = 600.dp)
                 .weight(1f)
         ) {
-            SettingsHeader(title = "memory", onBack = onBack)
+            SettingsHeader(title = "memory & prefs", onBack = onBack)
             HairlineDivider()
 
             LazyColumn(
@@ -149,7 +155,50 @@ fun MemorySettingsScreen(
 
                         HairlineDivider()
 
-                        Text("add memory", style = JarvisStatusStyle, color = palette.secondary)
+                        // Preferred music app (learned or user-selected)
+                        Text("saved music app", style = JarvisStatusStyle, color = palette.secondary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = preferredMusicApp ?: "not set (Jarvis asks once)",
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.Normal,
+                                fontSize = 15.sp,
+                                color = palette.foreground,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (!preferredMusicApp.isNullOrBlank()) {
+                                PlainTextAction(
+                                    label = "clear",
+                                    onClick = onClearMusicApp,
+                                    testTag = "memory_clear_music_app"
+                                )
+                            }
+                        }
+                        if (installedMusicApps.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                installedMusicApps.forEach { appLabel ->
+                                    MemoryChip(
+                                        label = appLabel,
+                                        selected = preferredMusicApp.equals(appLabel, ignoreCase = true),
+                                        testTag = "music_app_${appLabel.lowercase().replace(' ', '_')}",
+                                        onClick = { onSelectMusicApp(appLabel) }
+                                    )
+                                }
+                            }
+                        }
+
+                        HairlineDivider()
+
+                        Text(if (editingId != null) "edit memory" else "add memory", style = JarvisStatusStyle, color = palette.secondary)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -210,14 +259,32 @@ fun MemorySettingsScreen(
                                 color = palette.foreground,
                                 modifier = Modifier.weight(1f)
                             )
-                            PlainTextAction(
-                                label = "save memory",
-                                onClick = {
-                                    val ok = onAddMemory(newCategory, newKey, newValue)
-                                    if (ok) {
+                            if (editingId != null) {
+                                PlainTextAction(
+                                    label = "cancel",
+                                    onClick = {
+                                        editingId = null
                                         newKey = ""
                                         newValue = ""
-                                        feedback = "saved"
+                                        feedback = null
+                                    },
+                                    testTag = "memory_cancel_edit_button"
+                                )
+                            }
+                            PlainTextAction(
+                                label = if (editingId != null) "update" else "save memory",
+                                onClick = {
+                                    val targetId = editingId
+                                    val ok = if (targetId != null) {
+                                        onEditMemory(targetId, newCategory, newKey, newValue)
+                                    } else {
+                                        onAddMemory(newCategory, newKey, newValue)
+                                    }
+                                    if (ok) {
+                                        editingId = null
+                                        newKey = ""
+                                        newValue = ""
+                                        feedback = if (targetId != null) "updated" else "saved"
                                     } else {
                                         feedback = "enter valid non-sensitive info"
                                     }
@@ -295,6 +362,26 @@ fun MemorySettingsScreen(
                                     fontWeight = FontWeight.Light,
                                     fontSize = 13.sp,
                                     color = palette.secondary
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("memory_edit_${item.id}")
+                                    .clickable {
+                                        editingId = item.id
+                                        newCategory = item.category
+                                        newKey = item.key
+                                        newValue = item.value
+                                        feedback = "editing"
+                                    }
+                                    .padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "edit",
+                                    style = JarvisStatusStyle,
+                                    color = palette.foreground
                                 )
                             }
                             Box(

@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +14,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -35,10 +37,11 @@ import com.jarvis.assistant.service.JarvisForegroundService
 import com.jarvis.assistant.ui.home.HomeScreen
 import com.jarvis.assistant.ui.orb.OrbConfig
 import com.jarvis.assistant.ui.orb.OrbPreset
-import com.jarvis.assistant.ui.settings.AccessibilityExplainerView
 import com.jarvis.assistant.ui.settings.ApiKeyEditorScreen
+import com.jarvis.assistant.ui.settings.NotesScreen
 import com.jarvis.assistant.ui.settings.OrbCustomizationScreen
 import com.jarvis.assistant.ui.settings.SettingsScreen
+import com.jarvis.assistant.ui.settings.TaskHistoryScreen
 import com.jarvis.assistant.ui.settings.VoiceLockScreen
 import com.jarvis.assistant.ui.settings.VoicePickerScreen
 import com.jarvis.assistant.ui.theme.JarvisTheme
@@ -51,11 +54,12 @@ private enum class JarvisScreen {
     PERSONALITIES,
     MEMORY,
     ROUTINES,
+    NOTES,
+    TASK_HISTORY,
     SETUP_GUIDE,
     VOICE_LOCK,
     ORB_STUDIO,
-    SERVICE_LOGS,
-    ACCESSIBILITY
+    SERVICE_LOGS
 }
 
 class MainActivity : ComponentActivity() {
@@ -80,12 +84,43 @@ class MainActivity : ComponentActivity() {
         if (!granted) controller.showTransientError("camera permission denied")
     }
 
-    private val screenShareLauncher = registerForActivityResult(
+    private val cameraSnapshotPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            runCatching { takePicturePreviewLauncher.launch(null) }
+        } else {
+            controller.showTransientError("camera permission denied")
+        }
+    }
+
+    private val pickImageLauncher = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            controller.analyzeImageUri(uri)
+        }
+    }
+
+    private val takePicturePreviewLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicturePreview()
+    ) { bitmap ->
+        if (bitmap != null) {
+            controller.analyzeCameraBitmap(bitmap)
+        }
+    }
+
+    private val screenVisionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-            val started = controller.startScreenShare(result.resultCode, result.data!!)
-            if (!started) controller.showTransientError("screen share failed")
+            controller.startScreenVisionService(result.resultCode, result.data!!)
+            controller.refreshSystemState()
+            if (!Settings.canDrawOverlays(this)) {
+                controller.showTransientError("allow floating button in settings for overlay")
+            }
+        } else {
+            controller.showTransientError("screen vision cancelled")
         }
     }
 
@@ -93,6 +128,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         controller = JarvisController.get(this)
+        controller.attachScreenVisionRequester {
+            launchScreenVisionConsent()
+        }
         requestStartupPermissions()
         maybePromptBatteryOptimizationOnce()
         handleLaunchIntent(intent)
@@ -105,6 +143,8 @@ class MainActivity : ComponentActivity() {
             val memories by controller.memoryStore.memories.collectAsState()
             val recentTurns by controller.memoryStore.recentTurns.collectAsState()
             val routines by controller.routineStore.routines.collectAsState()
+            val notes by controller.noteStore.notes.collectAsState()
+            val taskHistory by controller.taskHistoryStore.entries.collectAsState()
             val playingVoice by controller.voicePreviewPlayer.playingVoice.collectAsState()
             val previewError by controller.voicePreviewPlayer.previewError.collectAsState()
             val serviceStatus by com.jarvis.assistant.service.ServiceLogBuffer.status.collectAsState()
@@ -135,6 +175,8 @@ class MainActivity : ComponentActivity() {
                     memories = memories,
                     recentTurns = recentTurns,
                     routines = routines,
+                    notes = notes,
+                    taskHistory = taskHistory,
                     playingVoice = playingVoice,
                     previewError = previewError,
                     serviceStatus = serviceStatus,
@@ -154,11 +196,25 @@ class MainActivity : ComponentActivity() {
                             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                         }
                     },
-                    onRequestScreenShare = {
+                    onPickImage = {
                         runCatching {
-                            screenShareLauncher.launch(controller.screenShareBridge.createConsentIntent())
+                            pickImageLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
                         }
                     },
+                    onTakePhoto = {
+                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            runCatching { takePicturePreviewLauncher.launch(null) }
+                        } else {
+                            cameraSnapshotPermLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    },
+                    onRequestScreenVision = { launchScreenVisionConsent() },
+                    onStopScreenVision = { controller.stopScreenVision() },
+                    onRequestOverlayPermission = { openOverlayPermissionSettings() },
                     onOpenNotificationSettings = {
                         runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
                     },
@@ -169,6 +225,20 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    private fun launchScreenVisionConsent(): Boolean = runCatching {
+        val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        screenVisionLauncher.launch(mgr.createScreenCaptureIntent())
+        true
+    }.getOrDefault(false)
+
+    private fun openOverlayPermissionSettings() {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:$packageName")
+        )
+        runCatching { startActivity(intent) }
     }
 
     private fun requestStartupPermissions() {
@@ -219,12 +289,22 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleLaunchIntent(intent: Intent?) {
-        if (intent?.action == ACTION_START_LISTENING) {
+        if (intent == null) return
+        if (intent.action == ACTION_START_LISTENING) {
             intent.action = null
             if (hasMicPermission()) {
                 controller.startLiveSession()
             } else {
                 requestStartupPermissions()
+            }
+            return
+        }
+        if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
+            @Suppress("DEPRECATION")
+            val uri: Uri? = intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            if (uri != null) {
+                intent.action = null
+                controller.analyzeImageUri(uri)
             }
         }
     }
@@ -256,6 +336,8 @@ private fun JarvisAppContent(
     memories: List<com.jarvis.assistant.memory.MemoryItem>,
     recentTurns: List<com.jarvis.assistant.memory.ConversationTurn>,
     routines: List<com.jarvis.assistant.routines.JarvisRoutine>,
+    notes: List<com.jarvis.assistant.data.JarvisNote>,
+    taskHistory: List<com.jarvis.assistant.planner.TaskHistoryEntry>,
     playingVoice: com.jarvis.assistant.data.VoiceOption?,
     previewError: String?,
     serviceStatus: com.jarvis.assistant.service.WakeServiceStatus,
@@ -265,7 +347,11 @@ private fun JarvisAppContent(
     notifGranted: Boolean,
     onRequestMicAndNotif: () -> Unit,
     onToggleVisionMode: (Boolean) -> Unit,
-    onRequestScreenShare: () -> Unit,
+    onPickImage: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onRequestScreenVision: () -> Unit,
+    onStopScreenVision: () -> Unit,
+    onRequestOverlayPermission: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onAllowUnrestrictedBattery: () -> Unit,
@@ -292,12 +378,13 @@ private fun JarvisAppContent(
                 }
             }
             JarvisScreen.API_KEY,
-            JarvisScreen.VOICE_LOCK,
-            JarvisScreen.ACCESSIBILITY -> guideSubReturn
+            JarvisScreen.VOICE_LOCK -> guideSubReturn
             JarvisScreen.VOICE_PICKER,
             JarvisScreen.PERSONALITIES,
             JarvisScreen.MEMORY,
             JarvisScreen.ROUTINES,
+            JarvisScreen.NOTES,
+            JarvisScreen.TASK_HISTORY,
             JarvisScreen.ORB_STUDIO,
             JarvisScreen.SERVICE_LOGS -> JarvisScreen.SETTINGS
             JarvisScreen.SETTINGS -> JarvisScreen.HOME
@@ -334,7 +421,17 @@ private fun JarvisAppContent(
                 onCyclePersona = { controller.cycleDebugPersona() },
                 onTapAnswerSource = { url -> controller.openUserTappedLink(url) },
                 onTapAnswerSuggestion = { suggestion -> controller.runInAppSearch(suggestion) },
-                onDismissAnswer = { controller.dismissLatestAnswer() }
+                onDismissAnswer = { controller.dismissLatestAnswer() },
+                onPickImage = onPickImage,
+                onTakePhoto = onTakePhoto,
+                onToggleScreenVision = {
+                    if (uiState.screenVisionActive) {
+                        onStopScreenVision()
+                    } else {
+                        onRequestScreenVision()
+                    }
+                },
+                onDismissVisionResult = { controller.dismissVisionResult() }
             )
 
             JarvisScreen.SETTINGS -> SettingsScreen(
@@ -352,6 +449,8 @@ private fun JarvisAppContent(
                 onOpenPersonalities = { screen = JarvisScreen.PERSONALITIES },
                 onOpenMemory = { screen = JarvisScreen.MEMORY },
                 onOpenRoutines = { screen = JarvisScreen.ROUTINES },
+                onOpenNotes = { screen = JarvisScreen.NOTES },
+                onOpenTaskHistory = { screen = JarvisScreen.TASK_HISTORY },
                 onOpenServiceLogs = { screen = JarvisScreen.SERVICE_LOGS },
                 onToggleWakeWord = { controller.setWakeWordEnabled(it) },
                 onToggleCrowdMode = { controller.setCrowdModeEnabled(it) },
@@ -365,14 +464,12 @@ private fun JarvisAppContent(
                 onTogglePersonaAccents = { controller.setPersonaAccentsEnabled(it) },
                 onToggleGamingMode = { controller.setGamingModeEnabled(it) },
                 onToggleVisionMode = onToggleVisionMode,
-                onRequestScreenShare = onRequestScreenShare,
+                onRequestScreenVision = onRequestScreenVision,
+                onStopScreenVision = onStopScreenVision,
+                onRequestOverlayPermission = onRequestOverlayPermission,
                 onToggleNotificationReader = { controller.setNotificationReaderEnabled(it) },
                 onToggleOpenSearchInChrome = { controller.setOpenSearchInChrome(it) },
                 onOpenNotificationSettings = onOpenNotificationSettings,
-                onOpenPhoneControl = {
-                    guideSubReturn = JarvisScreen.SETTINGS
-                    screen = JarvisScreen.ACCESSIBILITY
-                },
                 onTogglePersonaHandoffs = { controller.setPersonaHandoffsEnabled(it) },
                 onOpenBatterySettings = onOpenBatterySettings
             )
@@ -388,10 +485,7 @@ private fun JarvisAppContent(
                 },
                 onRequestMicAndNotif = onRequestMicAndNotif,
                 onAllowUnrestrictedBattery = onAllowUnrestrictedBattery,
-                onOpenPhoneControl = {
-                    guideSubReturn = JarvisScreen.SETUP_GUIDE
-                    screen = JarvisScreen.ACCESSIBILITY
-                },
+                onOpenScreenVision = onRequestOverlayPermission,
                 onOpenVoiceLock = {
                     guideSubReturn = JarvisScreen.SETUP_GUIDE
                     screen = JarvisScreen.VOICE_LOCK
@@ -453,30 +547,50 @@ private fun JarvisAppContent(
                 }
             )
 
-            JarvisScreen.MEMORY -> com.jarvis.assistant.ui.settings.MemorySettingsScreen(
-                memories = memories,
-                recentTurns = recentTurns,
-                learningEnabled = uiState.memoryLearningEnabled,
-                onToggleLearning = { controller.setMemoryLearningEnabled(it) },
-                onAddMemory = { cat, key, value ->
-                    val ok = controller.memoryStore.remember(cat, key, value, source = "manual")
-                    if (ok) controller.refreshSystemState()
-                    ok
-                },
-                onDeleteMemory = { id ->
-                    controller.memoryStore.deleteMemory(id)
-                    controller.refreshSystemState()
-                },
-                onClearMemories = {
-                    controller.memoryStore.clearMemories()
-                    controller.refreshSystemState()
-                },
-                onClearHistory = {
-                    controller.memoryStore.clearHistory()
-                    controller.refreshSystemState()
-                },
-                onBack = { screen = JarvisScreen.SETTINGS }
-            )
+            JarvisScreen.MEMORY -> {
+                val installedMusicApps = remember {
+                    controller.musicToolExecutor.listInstalledMusicApps().map { it.label }
+                }
+                com.jarvis.assistant.ui.settings.MemorySettingsScreen(
+                    memories = memories,
+                    recentTurns = recentTurns,
+                    learningEnabled = uiState.memoryLearningEnabled,
+                    preferredMusicApp = uiState.preferredMusicApp,
+                    installedMusicApps = installedMusicApps,
+                    onSelectMusicApp = { label ->
+                        controller.setPreferredMusicApp(label)
+                        controller.refreshSystemState()
+                    },
+                    onClearMusicApp = {
+                        controller.clearPreferredMusicApp()
+                        controller.refreshSystemState()
+                    },
+                    onToggleLearning = { controller.setMemoryLearningEnabled(it) },
+                    onAddMemory = { cat, key, value ->
+                        val ok = controller.memoryStore.remember(cat, key, value, source = "manual")
+                        if (ok) controller.refreshSystemState()
+                        ok
+                    },
+                    onEditMemory = { id, cat, key, value ->
+                        val ok = controller.memoryStore.updateMemory(id, cat, key, value)
+                        if (ok) controller.refreshSystemState()
+                        ok
+                    },
+                    onDeleteMemory = { id ->
+                        controller.memoryStore.deleteMemory(id)
+                        controller.refreshSystemState()
+                    },
+                    onClearMemories = {
+                        controller.memoryStore.clearMemories()
+                        controller.refreshSystemState()
+                    },
+                    onClearHistory = {
+                        controller.memoryStore.clearHistory()
+                        controller.refreshSystemState()
+                    },
+                    onBack = { screen = JarvisScreen.SETTINGS }
+                )
+            }
 
             JarvisScreen.ROUTINES -> com.jarvis.assistant.ui.settings.RoutinesScreen(
                 routines = routines,
@@ -485,6 +599,20 @@ private fun JarvisAppContent(
                     screen = JarvisScreen.HOME
                 },
                 onDeleteRoutine = { id -> controller.deleteCustomRoutine(id) },
+                onBack = { screen = JarvisScreen.SETTINGS }
+            )
+
+            JarvisScreen.NOTES -> NotesScreen(
+                notes = notes,
+                onSaveNote = { title, content -> controller.saveNote(title, content) },
+                onDeleteNote = { id -> controller.deleteNote(id) },
+                onBack = { screen = JarvisScreen.SETTINGS }
+            )
+
+            JarvisScreen.TASK_HISTORY -> TaskHistoryScreen(
+                entries = taskHistory,
+                onDeleteEntry = { id -> controller.deleteTaskHistoryEntry(id) },
+                onClearAll = { controller.clearTaskHistory() },
                 onBack = { screen = JarvisScreen.SETTINGS }
             )
 
@@ -524,11 +652,6 @@ private fun JarvisAppContent(
                 onStopService = onStopService,
                 onClearLogs = { com.jarvis.assistant.service.ServiceLogBuffer.clear() },
                 onBack = { screen = JarvisScreen.SETTINGS }
-            )
-
-            JarvisScreen.ACCESSIBILITY -> AccessibilityExplainerView(
-                accessibilityEnabled = uiState.accessibilityEnabled,
-                onBack = { screen = guideSubReturn }
             )
         }
     }

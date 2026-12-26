@@ -82,9 +82,36 @@ object ToolDeclarations {
             ))
             add(decl(
                 "delete_routine",
-                "Deletes a user-created custom routine by id or name. Built-in routines cannot be deleted.",
-                props("name" to strProp("Custom routine id or name to remove.")),
+                "Deletes a user-created custom routine by id or name. Always ask for confirmation first.",
+                props(
+                    "name" to strProp("Custom routine id or name to remove."),
+                    "user_confirmed" to boolProp("True ONLY after the user explicitly confirms deleting this routine.")
+                ),
                 listOf("name")
+            ))
+            add(decl(
+                "create_note",
+                "Creates or updates a persistent note inside Jarvis (e.g. study note, shopping list, reminder note). Supports Hindi, Marathi, Hinglish, and English.",
+                props(
+                    "title" to strProp("Short title for the note (e.g. 'Study plan' or 'अभ्यासाची नोट')."),
+                    "content" to strProp("Full note content.")
+                ),
+                listOf("title", "content")
+            ))
+            add(decl(
+                "list_notes",
+                "Lists or searches notes saved inside Jarvis.",
+                props("query" to strProp("Optional search keyword. Leave empty to list all notes.")),
+                emptyList()
+            ))
+            add(decl(
+                "delete_note",
+                "Deletes a saved note by id or title. Always ask for confirmation first.",
+                props(
+                    "id_or_title" to strProp("Note id or title to delete."),
+                    "user_confirmed" to boolProp("True ONLY after the user explicitly confirms deleting this note.")
+                ),
+                listOf("id_or_title")
             ))
             add(decl(
                 "set_alarm",
@@ -128,19 +155,21 @@ object ToolDeclarations {
             ))
             add(decl(
                 "send_whatsapp_message",
-                "Opens WhatsApp directly to a contact or phone number with a pre-filled draft message. Never auto-sends; always ask user before tapping Send.",
+                "Opens WhatsApp directly to a contact or phone number with a pre-filled draft message. Always ask user confirmation before opening/sending.",
                 props(
                     "target" to strProp("Contact name or phone number with country code."),
-                    "message" to strProp("Draft message text.")
+                    "message" to strProp("Draft message text."),
+                    "user_confirmed" to boolProp("True ONLY after the user explicitly confirms sending/drafting this WhatsApp message.")
                 ),
                 listOf("target", "message")
             ))
             add(decl(
                 "send_sms",
-                "Opens the default SMS app with recipient and pre-filled message draft. Never auto-sends.",
+                "Opens the default SMS app with recipient and pre-filled message draft. Always ask user confirmation before opening/sending.",
                 props(
                     "target" to strProp("Contact name or phone number."),
-                    "message" to strProp("Draft SMS text.")
+                    "message" to strProp("Draft SMS text."),
+                    "user_confirmed" to boolProp("True ONLY after the user explicitly confirms sending/drafting this SMS.")
                 ),
                 listOf("target", "message")
             ))
@@ -154,10 +183,25 @@ object ToolDeclarations {
                 listOf("destination")
             ))
             add(decl(
-                "play_media_query",
-                "Plays or searches a song, artist, playlist, or video directly without manual screen tapping.",
-                props("query" to strProp("Song, artist, podcast, or video query.")),
+                "play_music",
+                "Plays a song, artist, or playlist using the user's saved preferred music app via Android MediaStore play-from-search (or official deep link for YouTube). If no music app is saved, returns installed apps so you ask the user ONCE and save with set_music_app. Never claim playback started when auto_started=false.",
+                props(
+                    "query" to strProp("Song, artist, album, or playlist name."),
+                    "preferred_app" to strProp("Optional app name ONLY if the user explicitly named an app in this command.")
+                ),
                 listOf("query")
+            ))
+            add(decl(
+                "list_music_apps",
+                "Lists installed music/media apps and shows the currently saved preferred music app.",
+                props(),
+                emptyList()
+            ))
+            add(decl(
+                "set_music_app",
+                "Saves the user's preferred music app for all future 'play <song>' requests (e.g. Spotify, YouTube Music, YouTube, JioSaavn).",
+                props("app_name" to strProp("App display name or package name (e.g. 'Spotify', 'YouTube').")),
+                listOf("app_name")
             ))
             add(decl(
                 "open_system_setting",
@@ -184,10 +228,10 @@ object ToolDeclarations {
             ))
             add(decl(
                 "call_contact",
-                "Places a phone call to a contact name or phone number.",
+                "Places a phone call to a contact name or phone number. Always confirm with the user before calling.",
                 props(
                     "target" to strProp("Exact contact name or phone number."),
-                    "user_confirmed" to boolProp("True only after user explicitly confirms calling an unknown or new number.")
+                    "user_confirmed" to boolProp("True ONLY after the user explicitly confirms placing this call.")
                 ),
                 listOf("target")
             ))
@@ -222,54 +266,27 @@ object ToolDeclarations {
                 listOf("name")
             ))
             add(decl(
-                "inspect_screen",
-                "Reads the current foreground app and numbered UI elements on screen.",
+                "start_screen_vision",
+                "Starts on-demand Screen Vision (prompts Android's MediaProjection permission popup if needed). Use when the user says 'look at my screen' or 'माझी स्क्रीन बघ'.",
                 props(),
                 emptyList()
             ))
             add(decl(
-                "tap",
-                "Taps a numbered UI element from the latest inspect_screen snapshot.",
-                props(
-                    "element" to intProp("Element number from the latest screen list."),
-                    "label" to strProp("Exact label of the element from the latest screen list."),
-                    "user_confirmed" to boolProp("True only after explicit user confirmation for send, post, buy, pay, book, order, or delete.")
-                ),
-                listOf("element", "label")
-            ))
-            add(decl(
-                "type_text",
-                "Types text into a numbered editable element from the latest screen list.",
-                props(
-                    "element" to intProp("Element number from the latest screen list."),
-                    "label" to strProp("Exact label of the element."),
-                    "text" to strProp("Text to enter."),
-                    "submit" to boolProp("Whether to press search/enter after typing.")
-                ),
-                listOf("element", "label", "text")
-            ))
-            add(decl(
-                "scroll",
-                "Scrolls the current screen.",
-                props("direction" to strProp("One of: down, up, left, right.")),
-                listOf("direction")
-            ))
-            add(decl(
-                "press_key",
-                "Performs a system navigation action.",
-                props("key" to strProp("One of: back, home, recents, notifications.")),
-                listOf("key")
-            ))
-            add(decl(
-                "wait",
-                "Waits briefly for a loading screen and returns the refreshed screen.",
-                props("ms" to intProp("Milliseconds to wait (200-3000).")),
+                "stop_screen_vision",
+                "Stops Screen Vision and releases screen access immediately. Use when the user says 'stop looking' or 'बघणं थांबव'.",
+                props(),
                 emptyList()
             ))
             add(decl(
+                "analyze_screen",
+                "Captures ONE single frame on demand (only if Screen Vision is already active) and asks Gemini to explain, translate, summarise, or guide. Never taps or types in other apps and never saves screenshots.",
+                props("question" to strProp("What to explain, translate, summarise, or answer from the current screen.")),
+                listOf("question")
+            ))
+            add(decl(
                 "task_done",
-                "Marks the current phone task complete after proof is visible.",
-                props("summary" to strProp("One short sentence describing the verified result.")),
+                "Marks the current Agent Mode task complete and reports what was done, what failed, and why.",
+                props("summary" to strProp("Concise factual report of what succeeded, what failed, and why.")),
                 listOf("summary")
             ))
             add(decl(
@@ -302,8 +319,11 @@ object ToolDeclarations {
             ))
             add(decl(
                 "forget_memory",
-                "Deletes saved memories matching a key or topic when the user asks Jarvis to forget something.",
-                props("key" to strProp("Topic or keyword to forget.")),
+                "Deletes saved memories matching a key or topic. Always ask for confirmation first.",
+                props(
+                    "key" to strProp("Topic or keyword to forget."),
+                    "user_confirmed" to boolProp("True ONLY after the user explicitly confirms deleting this memory.")
+                ),
                 listOf("key")
             ))
         }

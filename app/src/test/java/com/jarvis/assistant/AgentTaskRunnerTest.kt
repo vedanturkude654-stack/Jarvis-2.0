@@ -30,8 +30,20 @@ class AgentTaskRunnerTest {
             AgentTaskRunner.humanLabelFor("set_flashlight", JsonObject().apply { addProperty("enabled", false) })
         )
         assertEquals(
-            "Draft WhatsApp to Mom",
+            "WhatsApp to Mom",
             AgentTaskRunner.humanLabelFor("send_whatsapp_message", JsonObject().apply { addProperty("target", "Mom") })
+        )
+        assertEquals(
+            "Save note \"Study plan\"",
+            AgentTaskRunner.humanLabelFor("create_note", JsonObject().apply { addProperty("title", "Study plan") })
+        )
+        assertEquals(
+            "Play Kesariya",
+            AgentTaskRunner.humanLabelFor("play_music", JsonObject().apply { addProperty("query", "Kesariya") })
+        )
+        assertEquals(
+            "Set music app to Spotify",
+            AgentTaskRunner.humanLabelFor("set_music_app", JsonObject().apply { addProperty("app_name", "Spotify") })
         )
     }
 
@@ -39,10 +51,10 @@ class AgentTaskRunnerTest {
     fun taskPlannerReplacesDynamicAgentStepLists() {
         val planner = TaskPlanner()
         val dynamic = TaskProgress(
-            goal = "Open YouTube and play lofi",
+            goal = "Set 7 AM alarm and save study note",
             steps = listOf(
-                TaskStepProgress(0, "Open YouTube", StepState.DONE, "opened"),
-                TaskStepProgress(1, "Type \"lofi\"", StepState.RUNNING)
+                TaskStepProgress(0, "Set alarm 7:00", StepState.DONE, "alarm_set"),
+                TaskStepProgress(1, "Save note \"Study\"", StepState.RUNNING)
             ),
             isRunning = true
         )

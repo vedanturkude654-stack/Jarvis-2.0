@@ -6,6 +6,9 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jarvis.assistant.data.JarvisPreferences
 import com.jarvis.assistant.live.ToolDeclarations
+import com.jarvis.assistant.routines.JarvisRoutine
+import com.jarvis.assistant.routines.RoutineStep
+import com.jarvis.assistant.routines.RoutineStore
 import com.jarvis.assistant.service.ServiceLogBuffer
 import com.jarvis.assistant.tools.ToolOutcome
 import kotlinx.coroutines.Dispatchers
@@ -15,32 +18,53 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 
 data class AgentGoalResult(
     val ok: Boolean,
     val summary: String,
     val stepsExecuted: Int,
+    val doneItems: List<String> = emptyList(),
+    val failedItems: List<String> = emptyList(),
     val needsConfirmation: Boolean = false,
     val confirmationPrompt: String? = null,
     val error: String? = null
 )
 
 /**
- * Autonomous multi-step ReAct task runner powered by Gemini REST function calling.
- * Completes complex goals end-to-end in a single prompt without stopping after every step
- * to ask the user what to do next, while enforcing every SafetyPolicy guard and live UI progress.
+ * Autonomous Agent Mode task runner powered strictly by Jarvis's direct app tools (function calling).
+ * Never uses Accessibility permission or taps/types inside other apps' screens.
+ * Supports upfront step planning, live progress, short spoken updates, mid-run steering,
+ * Marathi/Hindi/English "stop"/"थांब", confirmation pauses, safe alternatives, and deletable task history.
  */
 class AgentTaskRunner(
     private val preferences: JarvisPreferences,
     private val planner: TaskPlanner,
     private val executeTool: suspend (name: String, args: JsonObject) -> ToolOutcome,
+    private val taskHistoryStore: TaskHistoryStore? = null,
+    private val routineStore: RoutineStore? = null,
     private val onStatusHint: (String) -> Unit = {},
+    private val onProgressSpeak: (String) -> Unit = {},
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 ) {
+    private val steeringQueue = ConcurrentLinkedQueue<String>()
+    @Volatile private var running = false
+
+    fun isRunning(): Boolean = running
+
+    /** Queues a correction or change from the user while Agent Mode is actively running. */
+    fun steer(instruction: String) {
+        val clean = instruction.trim()
+        if (clean.isEmpty()) return
+        steeringQueue.add(clean)
+        onStatusHint("updating plan: ${clean.take(32)}")
+        onProgressSpeak("Got it, adjusting the task.")
+        ServiceLogBuffer.log("agent", "steered: ${clean.take(80)}")
+    }
 
     suspend fun runGoal(goal: String, userConfirmed: Boolean = false): AgentGoalResult =
         withContext(Dispatchers.IO) {
@@ -52,14 +76,20 @@ class AgentTaskRunner(
             if (apiKey.isNullOrBlank()) {
                 return@withContext AgentGoalResult(
                     ok = false,
-                    summary = "Add your Gemini API key in Settings to run multi-step tasks.",
+                    summary = "Add your Gemini API key in Settings to run Agent Mode tasks.",
                     stepsExecuted = 0,
                     error = "missing_api_key"
                 )
             }
 
+            steeringQueue.clear()
+            running = true
             planner.reset()
             val stepLabels = mutableListOf<String>()
+            val doneItems = mutableListOf<String>()
+            val failedItems = mutableListOf<String>()
+            val historySteps = mutableListOf<TaskHistoryStep>()
+            val learnableSteps = mutableListOf<RoutineStep>()
             planner.beginPlan(cleanGoal, listOf("Planning steps..."))
             ServiceLogBuffer.log("agent", "start goal=\"${cleanGoal.take(80)}\"")
 
@@ -71,10 +101,11 @@ class AgentTaskRunner(
                             addProperty(
                                 "text",
                                 buildString {
-                                    append("Complete this goal completely end-to-end without stopping early:\n")
-                                    append(cleanGoal)
+                                    append("Complete this goal using ONLY the provided app tools (no screen tapping/Accessibility).\n")
+                                    append("First call set_plan(steps) so the user sees your plan on screen, then run each step, check results, and finish with task_done(summary) reporting what was done, what failed, and why.\n")
+                                    append("Goal: ").append(cleanGoal)
                                     if (userConfirmed) {
-                                        append("\n(The user has explicitly confirmed performing this action.)")
+                                        append("\n(The user has explicitly confirmed performing this sending/calling/deleting/paying action.)")
                                     }
                                 }
                             )
@@ -87,141 +118,358 @@ class AgentTaskRunner(
             var stepsExecuted = 0
             var lastTextReply = ""
             var consecutiveErrors = 0
+            var confirmedForRun = userConfirmed
 
-            for (turn in 0 until MAX_AGENT_TURNS) {
-                if (planner.isCancelled()) {
-                    planner.cancel()
-                    return@withContext AgentGoalResult(false, "Cancelled.", stepsExecuted, error = "cancelled")
-                }
-
-                val modelObj = callPlannerModel(apiKey, contents, tools)
-                    ?: run {
-                        consecutiveErrors++
-                        if (consecutiveErrors >= 2) {
-                            val msg = "Planner connection failed after $stepsExecuted steps."
-                            planner.finishPlan(msg)
-                            return@withContext AgentGoalResult(false, msg, stepsExecuted, error = "planner_network_error")
-                        }
-                        delay(500)
-                        continue
-                    }
-                consecutiveErrors = 0
-
-                val parts = modelObj.getAsJsonArray("parts") ?: JsonArray()
-                // Append model turn verbatim to preserve functionCall / thought signatures.
-                contents.add(JsonObject().apply {
-                    addProperty("role", "model")
-                    add("parts", parts)
-                })
-
-                val functionCalls = mutableListOf<JsonObject>()
-                val textParts = mutableListOf<String>()
-                parts.forEach { el ->
-                    val obj = el.asJsonObject
-                    if (obj.has("functionCall")) {
-                        functionCalls.add(obj.getAsJsonObject("functionCall"))
-                    } else if (obj.has("text")) {
-                        val t = obj.get("text")?.asString?.trim().orEmpty()
-                        if (t.isNotEmpty()) textParts.add(t)
-                    }
-                }
-                if (textParts.isNotEmpty()) {
-                    lastTextReply = textParts.joinToString(" ").trim()
-                }
-
-                // If the model replied with plain text and no more tool calls, we're done.
-                if (functionCalls.isEmpty()) {
-                    val summary = lastTextReply.ifBlank { "Done." }.take(180)
-                    planner.finishPlan(summary)
-                    ServiceLogBuffer.log("agent", "finished in $stepsExecuted steps: $summary")
-                    return@withContext AgentGoalResult(true, summary, stepsExecuted)
-                }
-
-                val responseParts = JsonArray()
-                for (call in functionCalls) {
+            try {
+                for (turn in 0 until MAX_AGENT_TURNS) {
                     if (planner.isCancelled()) {
-                        planner.cancel()
-                        return@withContext AgentGoalResult(false, "Cancelled.", stepsExecuted, error = "cancelled")
-                    }
-
-                    val name = call.get("name")?.asString?.trim().orEmpty()
-                    val args = call.getAsJsonObject("args") ?: JsonObject()
-                    if (userConfirmed && (name == "tap" || name == "call_contact")) {
-                        args.addProperty("user_confirmed", true)
-                    }
-
-                    if (name == "task_done") {
-                        val summary = args.get("summary")?.asString?.trim()?.ifEmpty { "Task complete." }
-                            ?: "Task complete."
-                        planner.finishPlan(summary)
-                        ServiceLogBuffer.log("agent", "task_done after $stepsExecuted steps: $summary")
-                        return@withContext AgentGoalResult(true, summary, stepsExecuted)
-                    }
-
-                    val stepIndex = stepsExecuted++
-                    val label = humanLabelFor(name, args)
-                    stepLabels.add(label)
-                    syncPlanSteps(cleanGoal, stepLabels, activeIndex = stepIndex)
-                    onStatusHint(label.lowercase())
-
-                    val outcome = executeTool(name, args)
-                    val resp = outcome.response
-                    val ok = resp.get("ok")?.asBoolean == true
-                    val errCode = resp.get("error")?.asString
-
-                    if (errCode == "confirmation_required") {
-                        val elementLabel = resp.get("element")?.asString ?: "this action"
-                        val confirmMsg = resp.get("message")?.asString
-                            ?: "Confirm before I proceed with \"$elementLabel\"?"
-                        updateStepState(stepIndex, StepState.SKIPPED, "awaiting confirm")
-                        planner.finishPlan(confirmMsg)
-                        ServiceLogBuffer.log("agent", "paused for confirmation: $elementLabel")
-                        return@withContext AgentGoalResult(
+                        return@withContext finishAndRecord(
+                            goal = cleanGoal,
                             ok = false,
-                            summary = confirmMsg,
+                            status = "cancelled",
+                            summary = buildReport("Cancelled by user.", doneItems, failedItems),
                             stepsExecuted = stepsExecuted,
-                            needsConfirmation = true,
-                            confirmationPrompt = confirmMsg,
-                            error = "confirmation_required"
+                            doneItems = doneItems,
+                            failedItems = failedItems,
+                            historySteps = historySteps,
+                            error = "cancelled",
+                            markCancelled = true
                         )
                     }
 
-                    if (errCode == "blocked_sensitive_app" || errCode == "blocked_restricted_permission") {
-                        val blockedMsg = "Stopped for safety: cannot touch restricted app or system permission."
-                        updateStepState(stepIndex, StepState.FAILED, errCode)
-                        planner.finishPlan(blockedMsg)
-                        return@withContext AgentGoalResult(false, blockedMsg, stepsExecuted, error = errCode)
-                    }
-
-                    val detail = when {
-                        ok -> resp.get("status")?.asString ?: resp.get("result")?.asString ?: "done"
-                        else -> errCode ?: "failed"
-                    }
-                    updateStepState(stepIndex, if (ok) StepState.DONE else StepState.FAILED, detail)
-
-                    responseParts.add(JsonObject().apply {
-                        add("functionResponse", JsonObject().apply {
-                            addProperty("name", name)
-                            add("response", resp)
+                    // Inject any mid-run user corrections or changes before the next planning turn.
+                    val steered = drainSteering()
+                    if (steered.isNotEmpty()) {
+                        contents.add(JsonObject().apply {
+                            addProperty("role", "user")
+                            add("parts", JsonArray().apply {
+                                add(JsonObject().apply {
+                                    addProperty(
+                                        "text",
+                                        "USER UPDATED/CORRECTED THE TASK WHILE RUNNING: ${steered.joinToString(" | ")}. Update the plan if needed and continue."
+                                    )
+                                })
+                            })
                         })
+                    }
+
+                    val modelObj = callPlannerModel(apiKey, contents, tools)
+                        ?: run {
+                            consecutiveErrors++
+                            if (consecutiveErrors >= 2) {
+                                val msg = buildReport(
+                                    "Planner connection failed after $stepsExecuted steps.",
+                                    doneItems,
+                                    failedItems
+                                )
+                                return@withContext finishAndRecord(
+                                    goal = cleanGoal,
+                                    ok = false,
+                                    status = if (doneItems.isNotEmpty()) "partial" else "failed",
+                                    summary = msg,
+                                    stepsExecuted = stepsExecuted,
+                                    doneItems = doneItems,
+                                    failedItems = failedItems,
+                                    historySteps = historySteps,
+                                    error = "planner_network_error"
+                                )
+                            }
+                            delay(500)
+                            continue
+                        }
+                    consecutiveErrors = 0
+
+                    val parts = modelObj.getAsJsonArray("parts") ?: JsonArray()
+                    contents.add(JsonObject().apply {
+                        addProperty("role", "model")
+                        add("parts", parts)
                     })
 
-                    // Brief settle delay after UI-changing actions so the next screen snapshot is fresh.
-                    if (name in UI_SETTLE_TOOLS) {
-                        delay(350)
+                    val functionCalls = mutableListOf<JsonObject>()
+                    val textParts = mutableListOf<String>()
+                    parts.forEach { el ->
+                        val obj = el.asJsonObject
+                        if (obj.has("functionCall")) {
+                            functionCalls.add(obj.getAsJsonObject("functionCall"))
+                        } else if (obj.has("text")) {
+                            val t = obj.get("text")?.asString?.trim().orEmpty()
+                            if (t.isNotEmpty()) textParts.add(t)
+                        }
                     }
+                    if (textParts.isNotEmpty()) {
+                        lastTextReply = textParts.joinToString(" ").trim()
+                    }
+
+                    if (functionCalls.isEmpty()) {
+                        val summary = lastTextReply.ifBlank {
+                            buildReport("Task finished.", doneItems, failedItems)
+                        }.take(320)
+                        if (failedItems.isEmpty() && doneItems.size >= 2) {
+                            maybeSaveLearnedRoutine(cleanGoal, learnableSteps)
+                        }
+                        return@withContext finishAndRecord(
+                            goal = cleanGoal,
+                            ok = failedItems.isEmpty(),
+                            status = if (failedItems.isEmpty()) "done" else if (doneItems.isNotEmpty()) "partial" else "failed",
+                            summary = summary,
+                            stepsExecuted = stepsExecuted,
+                            doneItems = doneItems,
+                            failedItems = failedItems,
+                            historySteps = historySteps
+                        )
+                    }
+
+                    val responseParts = JsonArray()
+                    for (call in functionCalls) {
+                        if (planner.isCancelled()) {
+                            return@withContext finishAndRecord(
+                                goal = cleanGoal,
+                                ok = false,
+                                status = "cancelled",
+                                summary = buildReport("Cancelled by user.", doneItems, failedItems),
+                                stepsExecuted = stepsExecuted,
+                                doneItems = doneItems,
+                                failedItems = failedItems,
+                                historySteps = historySteps,
+                                error = "cancelled",
+                                markCancelled = true
+                            )
+                        }
+
+                        val name = call.get("name")?.asString?.trim().orEmpty()
+                        val args = call.getAsJsonObject("args") ?: JsonObject()
+
+                        // Local planning tool: display the planned steps upfront on screen.
+                        if (name == "set_plan") {
+                            val planned = args.getAsJsonArray("steps")
+                                ?.mapNotNull { it.asString?.trim()?.takeIf(String::isNotEmpty) }
+                                .orEmpty()
+                            if (planned.isNotEmpty()) {
+                                stepLabels.clear()
+                                stepLabels.addAll(planned)
+                                planner.beginPlan(cleanGoal, planned)
+                                onStatusHint("plan ready (${planned.size} steps)")
+                            }
+                            responseParts.add(JsonObject().apply {
+                                add("functionResponse", JsonObject().apply {
+                                    addProperty("name", name)
+                                    add("response", JsonObject().apply {
+                                        addProperty("ok", true)
+                                        addProperty("shown_steps", planned.size)
+                                    })
+                                })
+                            })
+                            continue
+                        }
+
+                        if (confirmedForRun && name in CONFIRMABLE_TOOLS) {
+                            args.addProperty("user_confirmed", true)
+                        }
+
+                        if (name == "task_done") {
+                            val rawSummary = args.get("summary")?.asString?.trim().orEmpty()
+                            val finalSummary = rawSummary.ifEmpty {
+                                buildReport("Task finished.", doneItems, failedItems)
+                            }.take(320)
+                            if (failedItems.isEmpty() && doneItems.size >= 2) {
+                                maybeSaveLearnedRoutine(cleanGoal, learnableSteps)
+                            }
+                            return@withContext finishAndRecord(
+                                goal = cleanGoal,
+                                ok = failedItems.isEmpty(),
+                                status = if (failedItems.isEmpty()) "done" else if (doneItems.isNotEmpty()) "partial" else "failed",
+                                summary = finalSummary,
+                                stepsExecuted = stepsExecuted,
+                                doneItems = doneItems,
+                                failedItems = failedItems,
+                                historySteps = historySteps
+                            )
+                        }
+
+                        val stepIndex = stepsExecuted++
+                        val label = humanLabelFor(name, args)
+                        if (stepIndex < stepLabels.size) {
+                            stepLabels[stepIndex] = label
+                        } else {
+                            stepLabels.add(label)
+                        }
+                        syncPlanSteps(cleanGoal, stepLabels, activeIndex = stepIndex)
+                        onStatusHint(label.lowercase())
+                        if (stepsExecuted <= 4) {
+                            onProgressSpeak(label)
+                        }
+
+                        val outcome = executeTool(name, args)
+                        val resp = outcome.response
+                        val ok = resp.get("ok")?.asBoolean == true
+                        val errCode = resp.get("error")?.asString
+
+                        if (errCode == "confirmation_required") {
+                            val confirmMsg = resp.get("message")?.asString
+                                ?: "Confirm before I proceed with \"$label\"?"
+                            updateStepState(stepIndex, StepState.SKIPPED, "awaiting confirm")
+                            historySteps.add(TaskHistoryStep(label, "skipped", "awaiting confirmation"))
+                            return@withContext finishAndRecord(
+                                goal = cleanGoal,
+                                ok = false,
+                                status = if (doneItems.isNotEmpty()) "partial" else "failed",
+                                summary = confirmMsg,
+                                stepsExecuted = stepsExecuted,
+                                doneItems = doneItems,
+                                failedItems = failedItems + "$label (needs confirmation)",
+                                historySteps = historySteps,
+                                needsConfirmation = true,
+                                confirmationPrompt = confirmMsg,
+                                error = "confirmation_required"
+                            )
+                        }
+
+                        if (errCode == "blocked_sensitive_app" || errCode == "blocked_restricted_permission") {
+                            val blockedMsg = "Stopped for safety: cannot touch restricted app or system permission."
+                            updateStepState(stepIndex, StepState.FAILED, errCode)
+                            historySteps.add(TaskHistoryStep(label, "failed", errCode))
+                            failedItems.add("$label ($errCode)")
+                            return@withContext finishAndRecord(
+                                goal = cleanGoal,
+                                ok = false,
+                                status = if (doneItems.isNotEmpty()) "partial" else "failed",
+                                summary = buildReport(blockedMsg, doneItems, failedItems),
+                                stepsExecuted = stepsExecuted,
+                                doneItems = doneItems,
+                                failedItems = failedItems,
+                                historySteps = historySteps,
+                                error = errCode
+                            )
+                        }
+
+                        val detail = when {
+                            ok -> resp.get("status")?.asString ?: resp.get("result")?.asString ?: "done"
+                            else -> resp.get("message")?.asString?.take(48) ?: errCode ?: "failed"
+                        }
+                        updateStepState(stepIndex, if (ok) StepState.DONE else StepState.FAILED, detail)
+                        if (ok) {
+                            doneItems.add(label)
+                            historySteps.add(TaskHistoryStep(label, "done", detail))
+                            if (name in LEARNABLE_ROUTINE_TOOLS) {
+                                learnableSteps.add(RoutineStep(label = label, tool = name, argsJson = args.toString()))
+                            }
+                        } else {
+                            failedItems.add("$label ($detail)")
+                            historySteps.add(TaskHistoryStep(label, "failed", detail))
+                        }
+
+                        responseParts.add(JsonObject().apply {
+                            add("functionResponse", JsonObject().apply {
+                                addProperty("name", name)
+                                add("response", resp)
+                            })
+                        })
+                    }
+
+                    contents.add(JsonObject().apply {
+                        addProperty("role", "user")
+                        add("parts", responseParts)
+                    })
                 }
 
-                contents.add(JsonObject().apply {
-                    addProperty("role", "user")
-                    add("parts", responseParts)
-                })
+                val limitMsg = buildReport(
+                    "Stopped after $MAX_AGENT_TURNS planning turns ($stepsExecuted steps).",
+                    doneItems,
+                    failedItems
+                )
+                return@withContext finishAndRecord(
+                    goal = cleanGoal,
+                    ok = false,
+                    status = if (doneItems.isNotEmpty()) "partial" else "failed",
+                    summary = limitMsg,
+                    stepsExecuted = stepsExecuted,
+                    doneItems = doneItems,
+                    failedItems = failedItems,
+                    historySteps = historySteps,
+                    error = "step_limit_reached"
+                )
+            } finally {
+                running = false
+                steeringQueue.clear()
             }
-
-            val limitMsg = "Stopped after $MAX_AGENT_TURNS planning turns ($stepsExecuted steps). ${lastTextReply.take(100)}"
-            planner.finishPlan(limitMsg.trim())
-            AgentGoalResult(false, limitMsg.trim(), stepsExecuted, error = "step_limit_reached")
         }
+
+    private fun drainSteering(): List<String> {
+        val items = mutableListOf<String>()
+        while (true) {
+            val next = steeringQueue.poll() ?: break
+            items.add(next)
+        }
+        return items
+    }
+
+    private fun finishAndRecord(
+        goal: String,
+        ok: Boolean,
+        status: String,
+        summary: String,
+        stepsExecuted: Int,
+        doneItems: List<String>,
+        failedItems: List<String>,
+        historySteps: List<TaskHistoryStep>,
+        needsConfirmation: Boolean = false,
+        confirmationPrompt: String? = null,
+        error: String? = null,
+        markCancelled: Boolean = false
+    ): AgentGoalResult {
+        if (markCancelled) {
+            planner.cancel()
+        } else {
+            planner.finishPlan(summary)
+        }
+        taskHistoryStore?.record(
+            TaskHistoryEntry(
+                goal = goal,
+                status = status,
+                summary = summary,
+                doneItems = doneItems,
+                failedItems = failedItems,
+                steps = historySteps
+            )
+        )
+        ServiceLogBuffer.log("agent", "$status ($stepsExecuted steps): ${summary.take(120)}")
+        return AgentGoalResult(
+            ok = ok,
+            summary = summary,
+            stepsExecuted = stepsExecuted,
+            doneItems = doneItems,
+            failedItems = failedItems,
+            needsConfirmation = needsConfirmation,
+            confirmationPrompt = confirmationPrompt,
+            error = error
+        )
+    }
+
+    private fun maybeSaveLearnedRoutine(goal: String, steps: List<RoutineStep>) {
+        val store = routineStore ?: return
+        if (steps.size < 2 || steps.size > 6) return
+        // Avoid duplicating an existing routine that already matches this phrase.
+        if (store.findMatch(goal) != null) return
+        val name = goal.take(28).trim()
+        val routine = JarvisRoutine(
+            id = "learned_${name.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { System.currentTimeMillis().toString() }}",
+            name = name,
+            description = "Learned: ${steps.joinToString(", ") { it.label }.take(80)}",
+            triggers = listOf(goal.lowercase().trim()),
+            steps = steps.distinctBy { "${it.tool}:${it.argsJson}" },
+            isBuiltIn = false
+        )
+        if (routine.steps.size >= 2) {
+            store.saveCustomRoutine(routine)
+            ServiceLogBuffer.log("routine", "learned routine '${routine.name}' (${routine.steps.size} steps)")
+        }
+    }
+
+    private fun buildReport(prefix: String, done: List<String>, failed: List<String>): String = buildString {
+        append(prefix)
+        if (done.isNotEmpty()) append(" Done: ${done.joinToString(", ")}.")
+        if (failed.isNotEmpty()) append(" Failed: ${failed.joinToString(", ")}.")
+    }.trim()
 
     private fun callPlannerModel(
         apiKey: String,
@@ -272,9 +520,25 @@ class AgentTaskRunner(
         val base = ToolDeclarations.buildToolsArray()
         val decls = base.firstOrNull()?.asJsonObject?.getAsJsonArray("functionDeclarations") ?: return base
         val filtered = JsonArray()
+        // Local-only tool so the model reveals its step-by-step plan upfront on screen.
+        filtered.add(JsonObject().apply {
+            addProperty("name", "set_plan")
+            addProperty("description", "Displays the planned step-by-step list on screen before running the tools.")
+            add("parameters", JsonObject().apply {
+                addProperty("type", "OBJECT")
+                add("properties", JsonObject().apply {
+                    add("steps", JsonObject().apply {
+                        addProperty("type", "ARRAY")
+                        addProperty("description", "Short ordered step descriptions in the user's language or English.")
+                        add("items", JsonObject().apply { addProperty("type", "STRING") })
+                    })
+                })
+                add("required", JsonArray().apply { add("steps") })
+            })
+        })
         decls.forEach { el ->
             val name = el.asJsonObject.get("name")?.asString.orEmpty()
-            // Prevent recursive self-calls from inside the autonomous planner.
+            // Prevent recursive self-calls from inside Agent Mode.
             if (name != "execute_goal" && name != "run_command_batch") {
                 filtered.add(el)
             }
@@ -303,8 +567,27 @@ class AgentTaskRunner(
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val PLANNER_MODELS = listOf("gemini-2.5-flash", "gemini-2.0-flash")
-        private const val MAX_AGENT_TURNS = 15
-        private val UI_SETTLE_TOOLS = setOf("open_app", "tap", "type_text", "scroll", "press_key")
+        private const val MAX_AGENT_TURNS = 12
+        private val CONFIRMABLE_TOOLS = setOf(
+            "send_whatsapp_message",
+            "send_sms",
+            "call_contact",
+            "delete_note",
+            "delete_routine",
+            "forget_memory"
+        )
+        private val LEARNABLE_ROUTINE_TOOLS = setOf(
+            "set_alarm",
+            "set_timer",
+            "set_volume",
+            "set_flashlight",
+            "media_control",
+            "play_music",
+            "open_system_setting",
+            "get_device_status",
+            "create_note",
+            "read_notifications"
+        )
 
         fun humanLabelFor(tool: String, args: JsonObject): String = when (tool) {
             "open_app" -> "Open ${args.get("name")?.asString ?: "app"}"
@@ -312,42 +595,51 @@ class AgentTaskRunner(
             "set_flashlight" -> if (args.get("enabled")?.asBoolean == true) "Turn flashlight on" else "Turn flashlight off"
             "set_alarm" -> "Set alarm ${args.get("hour")?.asInt ?: 0}:${"%02d".format(args.get("minute")?.asInt ?: 0)}"
             "set_timer" -> "Start ${args.get("seconds")?.asInt ?: 0}s timer"
+            "create_note" -> "Save note \"${args.get("title")?.asString?.take(24) ?: "note"}\""
+            "list_notes" -> "Check notes"
+            "delete_note" -> "Delete note \"${args.get("id_or_title")?.asString?.take(20) ?: ""}\""
             "media_control" -> "Media: ${args.get("action")?.asString ?: "toggle"}"
-            "play_media_query" -> "Play ${args.get("query")?.asString ?: "media"}"
+            "play_music", "play_media_query" -> "Play ${args.get("query")?.asString ?: "music"}"
+            "list_music_apps" -> "List music apps"
+            "set_music_app" -> "Set music app to ${args.get("app_name")?.asString ?: "app"}"
             "navigate_to" -> "Navigate to ${args.get("destination")?.asString ?: "place"}"
-            "send_whatsapp_message" -> "Draft WhatsApp to ${args.get("target")?.asString ?: "contact"}"
-            "send_sms" -> "Draft SMS to ${args.get("target")?.asString ?: "contact"}"
+            "send_whatsapp_message" -> "WhatsApp to ${args.get("target")?.asString ?: "contact"}"
+            "send_sms" -> "SMS to ${args.get("target")?.asString ?: "contact"}"
             "call_contact" -> "Call ${args.get("target")?.asString ?: "contact"}"
             "open_system_setting" -> "Open ${args.get("setting")?.asString ?: "system"} settings"
             "get_device_status" -> "Check phone status"
             "answer_with_search" -> "Research: ${args.get("query")?.asString?.take(28) ?: "web"}"
             "calculate" -> "Calc ${args.get("expression")?.asString ?: ""}".trim()
-            "inspect_screen" -> "Inspect screen"
-            "tap" -> "Tap ${args.get("label")?.asString?.take(24) ?: "item"}"
-            "type_text" -> "Type \"${args.get("text")?.asString?.take(20) ?: ""}\""
-            "scroll" -> "Scroll ${args.get("direction")?.asString ?: "down"}"
-            "press_key" -> "Press ${args.get("key")?.asString ?: "back"}"
-            "wait" -> "Wait for screen"
             "run_routine" -> "Run ${args.get("name")?.asString ?: "routine"}"
+            "save_routine" -> "Save routine ${args.get("name")?.asString ?: ""}".trim()
+            "delete_routine" -> "Delete routine ${args.get("name")?.asString ?: ""}".trim()
             "read_notifications" -> "Read notifications"
+            "start_screen_vision" -> "Start Screen Vision"
+            "stop_screen_vision" -> "Stop Screen Vision"
+            "analyze_screen" -> "Analyze current screen"
+            "save_memory" -> "Remember ${args.get("key")?.asString ?: "preference"}"
+            "recall_memories" -> "Recall saved preferences"
+            "forget_memory" -> "Forget ${args.get("key")?.asString ?: "memory"}"
             else -> tool.replace('_', ' ')
         }
 
-        private const val AGENT_SYSTEM_PROMPT = """You are Jarvis's autonomous Android task executor.
-Your job is to COMPLETE the user's entire goal end-to-end in ONE run without asking the user for each next step.
+        private const val AGENT_SYSTEM_PROMPT = """You are Jarvis Agent Mode on Android.
+Your job is to complete the user's goal end-to-end using ONLY the provided app tools (function calling).
+You understand Marathi, Hindi, Hinglish, and English (e.g. "उद्या सकाळी ७ चा अलार्म लाव आणि अभ्यासाची नोट बनव").
 
-RULES:
-1. Keep calling tools until the FULL goal is verifiably complete, then call task_done(summary) with one short factual sentence.
-2. Always prefer the fastest direct tool FIRST (answer_with_search, calculate, get_device_status, set_alarm, set_timer, set_volume, set_flashlight, media_control, play_media_query, navigate_to, open_system_setting, send_whatsapp_message, send_sms, call_contact, run_routine, open_app).
-3. You MAY call multiple independent direct tools in the same turn.
-4. Only use inspect_screen -> tap/type_text/scroll/press_key/wait when no direct tool finishes the step. After each screen action, inspect the returned updated screen before choosing the next action.
-5. Never open Chrome or any browser automatically to answer questions or research; ALWAYS use answer_with_search so all answers stay inside Jarvis.
-6. Never stop after just opening an app if the user asked you to do something inside that app (search, select, navigate, toggle, draft, etc.). Keep going until done!
-7. Safety rules are mandatory:
-   - Never touch banking, payment, wallet, authenticator, or password-manager apps.
-   - Never type passwords, PINs, OTPs, or card numbers.
-   - For send/post/buy/pay/book/order/delete or unknown phone calls, stop cleanly and let the tool's confirmation_required pause for the user's yes.
-   - If an action fails twice with the same error, try an alternative approach (scroll, back, or direct shortcut). If truly blocked, call task_done explaining plainly what worked and what blocked you.
-"""
+STRICT RULES:
+1. FIRST call set_plan(steps) with a clear short ordered list so the user sees your plan on screen.
+2. NEVER control other apps' screens or request Accessibility permission. Use ONLY direct app tools (set_alarm, set_timer, create_note, list_notes, delete_note, play_music, list_music_apps, set_music_app, media_control, set_volume, set_flashlight, navigate_to, open_system_setting, get_device_status, answer_with_search, calculate, run_routine, save_routine, send_whatsapp_message, send_sms, call_contact, start_screen_vision, stop_screen_vision, analyze_screen, save_memory, recall_memories, forget_memory, open_app).
+3. Check every tool result before deciding the next step:
+   - For play_music: if error="music_app_not_set", tell the user which music apps are installed and ask once which one to remember (do NOT guess!).
+   - For play_music: if auto_started=false (e.g. YouTube or search page opened), tell the user honestly to tap a song — NEVER claim it is playing.
+4. Safety confirmations are mandatory:
+   - Always pause and ask BEFORE sending messages, calling, deleting notes/routines/memories, or spending money.
+   - If a tool returns confirmation_required, STOP immediately and ask the user that confirmation question.
+   - Never open Chrome or a browser automatically to answer questions; always use answer_with_search.
+   - Never touch banking, payment, UPI, wallet, authenticator, or password apps.
+5. If a tool fails, try ONE safe alternative tool if appropriate; otherwise note the failure and exact reason.
+6. If the user corrects or changes the task mid-run, adapt immediately to the updated instructions.
+7. Finish with task_done(summary) clearly stating: what was done, what failed (if anything), and why. Reply in the user's language (Marathi/Hindi/English)."""
     }
 }

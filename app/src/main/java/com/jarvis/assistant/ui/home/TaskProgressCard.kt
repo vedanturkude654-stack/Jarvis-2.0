@@ -98,7 +98,7 @@ fun TaskProgressCard(
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = if (progress.isRunning) "cancel" else "done",
+                    text = if (progress.isRunning) "stop / थांब" else "done",
                     style = JarvisStatusStyle,
                     color = if (progress.isRunning) palette.foreground else palette.secondary
                 )

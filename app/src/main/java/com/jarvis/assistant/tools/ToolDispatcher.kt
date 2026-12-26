@@ -4,10 +4,15 @@ import android.content.Context
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.jarvis.assistant.data.AppPreferencesStore
 import com.jarvis.assistant.data.JarvisPreferences
+import com.jarvis.assistant.data.NoteStore
 import com.jarvis.assistant.data.VoiceOption
 import com.jarvis.assistant.notifications.JarvisNotificationListenerService
 import com.jarvis.assistant.planner.StepState
+import com.jarvis.assistant.planner.TaskHistoryEntry
+import com.jarvis.assistant.planner.TaskHistoryStep
+import com.jarvis.assistant.planner.TaskHistoryStore
 import com.jarvis.assistant.planner.TaskPlanner
 import com.jarvis.assistant.routines.JarvisRoutine
 import com.jarvis.assistant.routines.RoutineStep
@@ -16,6 +21,7 @@ import com.jarvis.assistant.search.GroundedAnswer
 import com.jarvis.assistant.search.GroundedSearchRepository
 import com.jarvis.assistant.search.PlaceholderGroundedSearchRepository
 import com.jarvis.assistant.service.ServiceLogBuffer
+import com.jarvis.assistant.vision.VisionAnalysisResult
 import kotlinx.coroutines.delay
 
 data class ToolOutcome(
@@ -24,7 +30,7 @@ data class ToolOutcome(
     val shouldCloseSession: Boolean = false
 )
 
-/** Routes all Gemini Live tool calls to device shortcuts, batch plans, routines, search, screen, memory, or voice handlers. */
+/** Routes all Gemini Live and Agent Mode tool calls without Accessibility or tapping in other apps. */
 class ToolDispatcher(
     private val context: Context,
     private val preferences: JarvisPreferences,
@@ -32,11 +38,20 @@ class ToolDispatcher(
     private val routineStore: RoutineStore? = null,
     private val searchRepository: GroundedSearchRepository = PlaceholderGroundedSearchRepository(),
     private val memoryStore: com.jarvis.assistant.memory.MemoryStore? = null,
+    private val noteStore: NoteStore? = null,
+    private val appPrefsStore: AppPreferencesStore? = null,
+    private val musicExecutor: MusicToolExecutor? = null,
+    private val taskHistoryStore: TaskHistoryStore? = null,
+    private val onStartScreenVision: () -> Boolean = { false },
+    private val onStopScreenVision: () -> Unit = {},
+    private val onAnalyzeScreen: suspend (String) -> VisionAnalysisResult? = { null },
     private val onGroundedAnswer: (GroundedAnswer) -> Unit = {},
     private val onVoiceUpdated: (VoiceOption) -> Unit = {}
 ) {
     private val deviceExecutor = DeviceToolExecutor(context)
-    private val screenExecutor = ScreenToolExecutor(planner)
+    private val localMusicExecutor by lazy {
+        musicExecutor ?: MusicToolExecutor(context, appPrefsStore ?: AppPreferencesStore(context))
+    }
     @Volatile private var goalRunner: (suspend (goal: String, confirmed: Boolean) -> com.jarvis.assistant.planner.AgentGoalResult)? = null
 
     fun setGoalRunner(runner: suspend (goal: String, confirmed: Boolean) -> com.jarvis.assistant.planner.AgentGoalResult) {
@@ -68,29 +83,45 @@ class ToolDispatcher(
             "save_routine" -> handleSaveRoutine(args)
             "list_routines" -> handleListRoutines()
             "delete_routine" -> handleDeleteRoutine(args)
+            "create_note" -> handleCreateNote(args)
+            "list_notes" -> handleListNotes(args)
+            "delete_note" -> handleDeleteNote(args)
             "answer_with_search" -> handleGroundedSearch(args)
             "calculate" -> ToolOutcome(deviceExecutor.calculate(args))
             "get_device_status" -> ToolOutcome(deviceExecutor.getDeviceStatus())
-            "send_whatsapp_message" -> ToolOutcome(deviceExecutor.sendWhatsAppMessage(args))
-            "send_sms" -> ToolOutcome(deviceExecutor.sendSms(args))
+            "send_whatsapp_message" -> handleConfirmThen(
+                args = args,
+                actionLabel = "Send WhatsApp message to ${args.get("target")?.asString ?: "contact"}: \"${args.get("message")?.asString?.take(60) ?: ""}\"?"
+            ) { ToolOutcome(deviceExecutor.sendWhatsAppMessage(args)) }
+            "send_sms" -> handleConfirmThen(
+                args = args,
+                actionLabel = "Send SMS to ${args.get("target")?.asString ?: "contact"}: \"${args.get("message")?.asString?.take(60) ?: ""}\"?"
+            ) { ToolOutcome(deviceExecutor.sendSms(args)) }
             "navigate_to" -> ToolOutcome(deviceExecutor.navigateTo(args))
-            "play_media_query" -> ToolOutcome(deviceExecutor.playMediaQuery(args))
+            "play_music", "play_media_query" -> handlePlayMusic(args)
+            "list_music_apps" -> ToolOutcome(localMusicExecutor.listMusicAppsJson())
+            "set_music_app" -> handleSetMusicApp(args)
             "open_system_setting" -> ToolOutcome(deviceExecutor.openSystemSetting(args))
             "set_alarm" -> ToolOutcome(deviceExecutor.setAlarm(args))
             "set_timer" -> ToolOutcome(deviceExecutor.setTimer(args))
             "open_url" -> ToolOutcome(deviceExecutor.openUrl(args))
             "open_chrome" -> ToolOutcome(deviceExecutor.openChrome(args))
-            "call_contact" -> ToolOutcome(deviceExecutor.callContact(args))
+            "call_contact" -> handleConfirmThen(
+                args = args,
+                actionLabel = "Call ${args.get("target")?.asString ?: "this contact"}?"
+            ) { ToolOutcome(deviceExecutor.callContact(args)) }
             "media_control" -> ToolOutcome(deviceExecutor.mediaControl(args))
             "set_volume" -> ToolOutcome(deviceExecutor.setVolume(args))
             "set_flashlight" -> ToolOutcome(deviceExecutor.setFlashlight(args))
             "open_app" -> handleOpenApp(args)
-            "inspect_screen" -> ToolOutcome(screenExecutor.inspectScreen())
-            "tap" -> ToolOutcome(screenExecutor.tap(args))
-            "type_text" -> ToolOutcome(screenExecutor.typeText(args))
-            "scroll" -> ToolOutcome(screenExecutor.scroll(args))
-            "press_key" -> ToolOutcome(screenExecutor.pressKey(args))
-            "wait" -> ToolOutcome(screenExecutor.waitForScreen(args))
+            "start_screen_vision" -> handleStartScreenVision()
+            "stop_screen_vision" -> handleStopScreenVision()
+            "analyze_screen" -> handleAnalyzeScreen(args)
+            "inspect_screen", "tap", "type_text", "scroll", "press_key", "wait" -> ToolOutcome(JsonObject().apply {
+                addProperty("ok", false)
+                addProperty("error", "accessibility_disabled_by_policy")
+                addProperty("message", "Jarvis does not control other apps' screens or use Accessibility permission. Use direct app tools or Screen Vision to guide the user instead.")
+            })
             "task_done" -> {
                 val summary = args.get("summary")?.asString.orEmpty()
                 planner.markDone(summary)
@@ -120,6 +151,9 @@ class ToolDispatcher(
         ServiceLogBuffer.log("routine", "running '${routine.name}' (${steps.size} steps)")
 
         val results = JsonArray()
+        val doneItems = mutableListOf<String>()
+        val failedItems = mutableListOf<String>()
+        val historySteps = mutableListOf<TaskHistoryStep>()
         var succeeded = 0
         var failed = 0
 
@@ -130,9 +164,26 @@ class ToolDispatcher(
             }
             planner.updateStep(index, StepState.RUNNING)
             val parsedArgs = parseArgsObject(step.argsJson)
-            val outcome = executeInternal(step.tool, parsedArgs, allowNestedBatch = false)
-            val ok = outcome.response.get("ok")?.asBoolean == true
-            val errCode = outcome.response.get("error")?.asString
+            var outcome = executeInternal(step.tool, parsedArgs, allowNestedBatch = false)
+            var ok = outcome.response.get("ok")?.asBoolean == true
+            var errCode = outcome.response.get("error")?.asString
+            var usedAlternative = false
+
+            // One safe alternative when a routine step fails (never retries blocked/confirmation actions).
+            if (!ok && errCode !in NON_RETRYABLE_ERRORS) {
+                val alt = buildSafeAlternative(step.tool, parsedArgs, errCode)
+                if (alt != null) {
+                    usedAlternative = true
+                    ServiceLogBuffer.log("routine", "trying safe alternative for ${step.tool} -> ${alt.first}")
+                    val altOutcome = executeInternal(alt.first, alt.second, allowNestedBatch = false)
+                    if (altOutcome.response.get("ok")?.asBoolean == true) {
+                        outcome = altOutcome
+                        ok = true
+                        errCode = null
+                    }
+                }
+            }
+
             val isOptionalSkip = !ok && errCode in setOf(
                 "notification_reader_off",
                 "notification_access_denied",
@@ -141,21 +192,28 @@ class ToolDispatcher(
             when {
                 ok -> {
                     succeeded++
-                    val detail = outcome.response.get("status")?.asString
+                    val rawDetail = outcome.response.get("status")?.asString
                         ?: outcome.response.get("result")?.asString
                         ?: "done"
+                    val detail = if (usedAlternative) "$rawDetail (fallback)" else rawDetail
                     planner.updateStep(index, StepState.DONE, detail)
+                    doneItems.add(step.label)
+                    historySteps.add(TaskHistoryStep(step.label, "done", detail))
                 }
                 isOptionalSkip -> {
                     val reason = when (errCode) {
-                        "dnd_permission_needed" -> "dnd blocked"
-                        else -> "off in settings"
+                        "dnd_permission_needed" -> "DND permission needed"
+                        else -> "notification access off"
                     }
                     planner.updateStep(index, StepState.SKIPPED, reason)
+                    historySteps.add(TaskHistoryStep(step.label, "skipped", reason))
                 }
                 else -> {
                     failed++
-                    planner.updateStep(index, StepState.FAILED, errCode ?: "failed")
+                    val reason = errCode ?: "failed"
+                    planner.updateStep(index, StepState.FAILED, reason)
+                    failedItems.add("${step.label} ($reason)")
+                    historySteps.add(TaskHistoryStep(step.label, "failed", reason))
                 }
             }
             results.add(JsonObject().apply {
@@ -163,6 +221,7 @@ class ToolDispatcher(
                 addProperty("tool", step.tool)
                 addProperty("ok", ok)
                 addProperty("skipped", isOptionalSkip)
+                addProperty("used_alternative", usedAlternative)
                 add("output", outcome.response)
             })
             if (index < steps.lastIndex) delay(STEP_PACE_MS)
@@ -172,11 +231,27 @@ class ToolDispatcher(
         val summary = when {
             cancelled -> "${routine.name} cancelled"
             failed == 0 -> "${routine.name} complete ($succeeded/${steps.size})"
-            else -> "${routine.name}: $succeeded done, $failed failed"
+            else -> "${routine.name}: $succeeded done, $failed failed (${failedItems.joinToString("; ")})"
         }
         if (!cancelled) {
             planner.finishPlan(summary)
         }
+        val historyStatus = when {
+            cancelled -> "cancelled"
+            failed == 0 -> "done"
+            succeeded > 0 -> "partial"
+            else -> "failed"
+        }
+        taskHistoryStore?.record(
+            TaskHistoryEntry(
+                goal = routine.name,
+                status = historyStatus,
+                summary = summary,
+                doneItems = doneItems,
+                failedItems = failedItems,
+                steps = historySteps
+            )
+        )
         ServiceLogBuffer.log("routine", summary)
         return ToolOutcome(JsonObject().apply {
             addProperty("ok", !cancelled && succeeded > 0)
@@ -186,6 +261,23 @@ class ToolDispatcher(
             addProperty("failed", failed)
             add("results", results)
         })
+    }
+
+    private fun buildSafeAlternative(
+        tool: String,
+        args: JsonObject,
+        errCode: String?
+    ): Pair<String, JsonObject>? {
+        return when {
+            // If media playback resume fails (no active session), check saved music app or device status safely.
+            tool == "media_control" && args.get("action")?.asString == "play" ->
+                "list_music_apps" to JsonObject()
+            // If opening an app by name fails, try safe device status hint? No — don't guess wrong app.
+            // If setting ring volume fails due to DND, lower media volume? Keep DND skipped above.
+            tool == "set_alarm" && errCode == "intent_failed" ->
+                "open_system_setting" to JsonObject().apply { addProperty("setting", "settings") }
+            else -> null
+        }
     }
 
     private suspend fun handleExecuteGoal(args: JsonObject): ToolOutcome {
@@ -310,12 +402,132 @@ class ToolDispatcher(
     private fun handleDeleteRoutine(args: JsonObject): ToolOutcome {
         val store = routineStore ?: return errOutcome("routines_unavailable")
         val name = args.get("name")?.asString?.trim().orEmpty()
+        if (args.get("user_confirmed")?.asBoolean != true) {
+            return confirmationRequired("Delete routine \"$name\"?")
+        }
         val deleted = store.deleteCustomRoutine(name)
         return ToolOutcome(JsonObject().apply {
             addProperty("ok", deleted)
             if (!deleted) addProperty("error", "routine_not_found_or_builtin")
         })
     }
+
+    private fun handleCreateNote(args: JsonObject): ToolOutcome {
+        val store = noteStore ?: return errOutcome("notes_unavailable")
+        val title = args.get("title")?.asString?.trim().orEmpty()
+        val content = args.get("content")?.asString?.trim().orEmpty()
+        if (content.isBlank() && title.isBlank()) return errOutcome("empty_note")
+        val note = store.createOrUpdate(title.ifBlank { "Note" }, content.ifBlank { title })
+        return ToolOutcome(JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("id", note.id)
+            addProperty("title", note.title)
+            addProperty("status", "note_saved")
+        })
+    }
+
+    private fun handleListNotes(args: JsonObject): ToolOutcome {
+        val store = noteStore ?: return errOutcome("notes_unavailable")
+        val query = args.get("query")?.asString.orEmpty()
+        val arr = JsonArray().apply {
+            store.list(query).take(20).forEach { note ->
+                add(JsonObject().apply {
+                    addProperty("id", note.id)
+                    addProperty("title", note.title)
+                    addProperty("content", note.content)
+                })
+            }
+        }
+        return ToolOutcome(JsonObject().apply {
+            addProperty("ok", true)
+            add("notes", arr)
+        })
+    }
+
+    private fun handleDeleteNote(args: JsonObject): ToolOutcome {
+        val store = noteStore ?: return errOutcome("notes_unavailable")
+        val target = args.get("id_or_title")?.asString?.trim().orEmpty()
+        if (target.isBlank()) return errOutcome("missing_note_id")
+        if (args.get("user_confirmed")?.asBoolean != true) {
+            return confirmationRequired("Delete note \"$target\"?")
+        }
+        val deleted = store.delete(target)
+        return ToolOutcome(JsonObject().apply {
+            addProperty("ok", deleted)
+            if (!deleted) addProperty("error", "note_not_found")
+        })
+    }
+
+    private fun handlePlayMusic(args: JsonObject): ToolOutcome {
+        val query = args.get("query")?.asString?.trim().orEmpty()
+        val preferred = args.get("preferred_app")?.asString?.trim()?.takeIf { it.isNotEmpty() }
+        return ToolOutcome(localMusicExecutor.playSong(query, preferred))
+    }
+
+    private fun handleSetMusicApp(args: JsonObject): ToolOutcome {
+        val appName = args.get("app_name")?.asString?.trim().orEmpty()
+        return ToolOutcome(localMusicExecutor.setPreferredMusicApp(appName))
+    }
+
+    private fun handleStartScreenVision(): ToolOutcome {
+        val launched = onStartScreenVision()
+        return ToolOutcome(JsonObject().apply {
+            addProperty("ok", launched)
+            addProperty("status", if (launched) "screen_vision_prompted" else "screen_vision_unavailable")
+            addProperty(
+                "message",
+                if (launched) {
+                    "Asked Android to show the screen capture permission popup. Once approved, say what to explain or tap the floating J button."
+                } else {
+                    "Could not start Screen Vision right now."
+                }
+            )
+        })
+    }
+
+    private fun handleStopScreenVision(): ToolOutcome {
+        onStopScreenVision()
+        return ToolOutcome(JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("status", "screen_vision_stopped")
+            addProperty("message", "Screen access has ended.")
+        })
+    }
+
+    private suspend fun handleAnalyzeScreen(args: JsonObject): ToolOutcome {
+        val question = args.get("question")?.asString?.trim().orEmpty()
+            .ifEmpty { "Explain what is on this screen." }
+        val result = onAnalyzeScreen(question)
+            ?: return ToolOutcome(JsonObject().apply {
+                addProperty("ok", false)
+                addProperty("error", "screen_vision_inactive")
+                addProperty("message", "Screen Vision is not active yet. Say 'look at my screen' to start it after permission.")
+            })
+        return ToolOutcome(JsonObject().apply {
+            addProperty("ok", result.ok)
+            addProperty("answer", result.answerText)
+            addProperty("protected_or_unreadable", result.isProtectedOrUnreadable)
+            if (!result.error.isNullOrBlank()) addProperty("error", result.error)
+        })
+    }
+
+    private suspend fun handleConfirmThen(
+        args: JsonObject,
+        actionLabel: String,
+        block: suspend () -> ToolOutcome
+    ): ToolOutcome {
+        if (args.get("user_confirmed")?.asBoolean != true) {
+            return confirmationRequired(actionLabel)
+        }
+        return block()
+    }
+
+    private fun confirmationRequired(prompt: String): ToolOutcome = ToolOutcome(JsonObject().apply {
+        addProperty("ok", false)
+        addProperty("error", "confirmation_required")
+        addProperty("element", prompt)
+        addProperty("message", prompt)
+    })
 
     private suspend fun handleGroundedSearch(args: JsonObject): ToolOutcome {
         val query = args.get("query")?.asString?.trim().orEmpty()
@@ -499,6 +711,9 @@ class ToolDispatcher(
             addProperty("error", "memory_unavailable")
         })
         val key = args.get("key")?.asString.orEmpty()
+        if (args.get("user_confirmed")?.asBoolean != true) {
+            return confirmationRequired("Forget saved memory about \"$key\"?")
+        }
         val removed = store.forgetByKey(key)
         return ToolOutcome(JsonObject().apply {
             addProperty("ok", true)
@@ -517,5 +732,15 @@ class ToolDispatcher(
     companion object {
         private const val MAX_BATCH_STEPS = 12
         private const val STEP_PACE_MS = 220L
+        private val NON_RETRYABLE_ERRORS = setOf(
+            "confirmation_required",
+            "blocked_sensitive_app",
+            "blocked_restricted_permission",
+            "accessibility_disabled_by_policy",
+            "notification_reader_off",
+            "notification_access_denied",
+            "dnd_permission_needed",
+            "music_app_not_set"
+        )
     }
 }

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -97,7 +98,11 @@ fun HomeScreen(
     onCyclePersona: () -> Unit,
     onTapAnswerSource: (String) -> Unit,
     onTapAnswerSuggestion: (String) -> Unit,
-    onDismissAnswer: () -> Unit
+    onDismissAnswer: () -> Unit,
+    onPickImage: () -> Unit = {},
+    onTakePhoto: () -> Unit = {},
+    onToggleScreenVision: () -> Unit = {},
+    onDismissVisionResult: () -> Unit = {}
 ) {
     val palette = LocalJarvisPalette.current
     val onePx = with(LocalDensity.current) { 1.toDp() }
@@ -451,6 +456,60 @@ fun HomeScreen(
 
             if (!uiState.debugVisible && uiState.latestAnswer == null) {
                 AnimatedVisibility(
+                    visible = uiState.activeVisionResult != null,
+                    enter = fadeIn() + slideInVertically { it / 2 },
+                    exit = fadeOut() + slideOutVertically { it / 2 }
+                ) {
+                    uiState.activeVisionResult?.let { vr ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .testTag("vision_result_card")
+                                .border(onePx, palette.foreground.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                                .background(palette.background.copy(alpha = 0.96f), RoundedCornerShape(14.dp))
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (vr.isProtectedOrUnreadable) "vision · protected" else "vision",
+                                    style = JarvisStatusStyle,
+                                    color = palette.foreground
+                                )
+                                Text(
+                                    text = "close",
+                                    style = JarvisStatusStyle,
+                                    color = palette.secondary,
+                                    modifier = Modifier
+                                        .clickable(onClick = onDismissVisionResult)
+                                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 150.dp)
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                Text(
+                                    text = vr.answerText,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontWeight = FontWeight.Light,
+                                    fontSize = 13.sp,
+                                    lineHeight = 19.sp,
+                                    color = palette.foreground
+                                )
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(
                     visible = uiState.taskProgress != null,
                     enter = fadeIn() + slideInVertically { it / 2 },
                     exit = fadeOut() + slideOutVertically { it / 2 }
@@ -464,42 +523,46 @@ fun HomeScreen(
                     }
                 }
 
-                if (routines.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        routines.forEach { routine ->
-                            Box(
-                                modifier = Modifier
-                                    .heightIn(min = 38.dp)
-                                    .testTag("home_routine_${routine.id}")
-                                    .clip(RoundedCornerShape(19.dp))
-                                    .border(onePx, palette.hairline, RoundedCornerShape(19.dp))
-                                    .background(palette.background.copy(alpha = 0.72f))
-                                    .clickable { onRunRoutine(routine) }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = routine.name.lowercase(),
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 1.6.sp,
-                                    maxLines = 1,
-                                    color = palette.foreground
-                                )
-                            }
-                        }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Compact on-demand vision chips
+                    HomeChip(
+                        label = "camera",
+                        emphasized = false,
+                        testTag = "home_vision_camera",
+                        onClick = onTakePhoto
+                    )
+                    HomeChip(
+                        label = "gallery",
+                        emphasized = false,
+                        testTag = "home_vision_gallery",
+                        onClick = onPickImage
+                    )
+                    HomeChip(
+                        label = if (uiState.screenVisionActive) "stop looking" else "screen",
+                        emphasized = uiState.screenVisionActive,
+                        testTag = "home_vision_screen",
+                        onClick = onToggleScreenVision
+                    )
+                    routines.forEach { routine ->
+                        HomeChip(
+                            label = routine.name.lowercase(),
+                            emphasized = false,
+                            testTag = "home_routine_${routine.id}",
+                            onClick = { onRunRoutine(routine) }
+                        )
                     }
                 }
             }
 
             if (!uiState.debugVisible) {
+                val taskRunning = uiState.taskProgress?.isRunning == true
                 AnimatedVisibility(
-                    visible = commandExpanded,
+                    visible = commandExpanded || taskRunning,
                     enter = fadeIn(),
                     exit = fadeOut()
                 ) {
@@ -516,7 +579,11 @@ fun HomeScreen(
                         Box(modifier = Modifier.weight(1f)) {
                             if (commandText.isEmpty()) {
                                 Text(
-                                    text = "ask anything, research, or run a routine...",
+                                    text = if (taskRunning) {
+                                        "correct task or type 'stop' / 'थांब'..."
+                                    } else {
+                                        "ask, research, or give a goal..."
+                                    },
                                     fontFamily = FontFamily.SansSerif,
                                     fontWeight = FontWeight.Light,
                                     fontSize = 13.sp,
@@ -542,7 +609,7 @@ fun HomeScreen(
                                         val q = commandText.trim()
                                         if (q.isNotEmpty()) {
                                             commandText = ""
-                                            commandExpanded = false
+                                            if (!taskRunning) commandExpanded = false
                                             onSubmitCommand(q)
                                         }
                                     }
@@ -561,7 +628,7 @@ fun HomeScreen(
                                     val q = commandText.trim()
                                     if (q.isNotEmpty()) {
                                         commandText = ""
-                                        commandExpanded = false
+                                        if (!taskRunning) commandExpanded = false
                                         onSubmitCommand(q)
                                     }
                                 }
@@ -569,7 +636,7 @@ fun HomeScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "run",
+                                text = if (taskRunning) "send" else "run",
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 10.sp,
                                 letterSpacing = 1.6.sp,
@@ -630,5 +697,40 @@ fun HomeScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HomeChip(
+    label: String,
+    emphasized: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val palette = LocalJarvisPalette.current
+    val onePx = with(LocalDensity.current) { 1.toDp() }
+    Box(
+        modifier = Modifier
+            .heightIn(min = 38.dp)
+            .testTag(testTag)
+            .clip(RoundedCornerShape(19.dp))
+            .border(
+                onePx,
+                if (emphasized) palette.foreground else palette.hairline,
+                RoundedCornerShape(19.dp)
+            )
+            .background(if (emphasized) palette.foreground else palette.background.copy(alpha = 0.72f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            letterSpacing = 1.4.sp,
+            maxLines = 1,
+            color = if (emphasized) palette.background else palette.foreground
+        )
     }
 }

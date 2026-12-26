@@ -16,6 +16,12 @@ data class ParsedQuickCommand(
  */
 object QuickCommandParser {
 
+    fun isStopPhrase(input: String): Boolean {
+        val lower = input.lowercase().trim()
+        if (lower.isBlank() || lower.length > 32) return false
+        return STOP_PHRASES.any { lower == it || lower.contains(it) }
+    }
+
     fun matchRoutine(input: String, routineStore: RoutineStore): JarvisRoutine? =
         routineStore.findMatch(input)
 
@@ -23,6 +29,57 @@ object QuickCommandParser {
         val raw = input.trim()
         val lower = raw.lowercase()
         if (lower.isBlank()) return null
+
+        // Screen Vision start/stop (English, Hindi, Marathi)
+        if (lower in setOf(
+                "look at my screen", "see my screen", "watch my screen", "read my screen",
+                "माझी स्क्रीन बघ", "स्क्रीन बघ", "मेरी स्क्रीन देखो", "स्क्रीन देखो"
+            )
+        ) {
+            return ParsedQuickCommand("start_screen_vision", JsonObject(), "starting screen vision")
+        }
+        if (lower in setOf(
+                "stop looking", "stop screen vision", "stop screen share", "end screen vision",
+                "बघणं थांबव", "स्क्रीन बघणे थांबव", "देखना बंद करो", "स्क्रीन शेयर बंद करो"
+            )
+        ) {
+            return ParsedQuickCommand("stop_screen_vision", JsonObject(), "stopped screen vision")
+        }
+
+        // Music app preference (English, Marathi, Hindi)
+        val prefEn = Regex("^(?:use|always use|set music app to)\\s+([a-z0-9 .]+?)\\s*(?:for music|for songs|from now|from now on)?$").find(lower)
+        if (prefEn != null && (lower.contains("from now") || lower.contains("for music") || lower.contains("for songs") || lower.startsWith("always use") || lower.startsWith("set music app"))) {
+            val appName = raw.substring(prefEn.groups[1]!!.range).trim()
+            if (appName.isNotBlank()) {
+                return ParsedQuickCommand(
+                    "set_music_app",
+                    JsonObject().apply { addProperty("app_name", appName) },
+                    "music app → $appName"
+                )
+            }
+        }
+        val prefMr = Regex("(?:गाण्यासाठी|गाण्यांसाठी|म्युझिकसाठी)\\s+(.+?)\\s+(?:वापर|वापरा|वापरू)").find(raw)
+        if (prefMr != null) {
+            val appName = prefMr.groupValues[1].trim()
+            if (appName.isNotBlank()) {
+                return ParsedQuickCommand(
+                    "set_music_app",
+                    JsonObject().apply { addProperty("app_name", appName) },
+                    "music app → $appName"
+                )
+            }
+        }
+        val prefHi = Regex("(?:गानों के लिए|गाने के लिए|म्यूजिक के लिए)\\s+(.+?)\\s+(?:यूज|इस्तेमाल|चलाओ|रखो|करो)").find(raw)
+        if (prefHi != null) {
+            val appName = prefHi.groupValues[1].trim()
+            if (appName.isNotBlank()) {
+                return ParsedQuickCommand(
+                    "set_music_app",
+                    JsonObject().apply { addProperty("app_name", appName) },
+                    "music app → $appName"
+                )
+            }
+        }
 
         // Flashlight
         if (Regex("(flashlight|torch)\\s+(on|enable)").containsMatchIn(lower) ||
@@ -86,14 +143,14 @@ object QuickCommandParser {
             }
         }
 
-        // Play media
+        // Play music using saved preferred music app
         val playMatch = Regex("^play\\s+(.+)").find(lower)
         if (playMatch != null && playMatch.groupValues[1].trim() !in setOf("music", "media", "audio")) {
             val query = raw.substring(playMatch.groups[1]!!.range).trim()
             return ParsedQuickCommand(
-                "play_media_query",
+                "play_music",
                 JsonObject().apply { addProperty("query", query) },
-                "playing $query"
+                "music: $query"
             )
         }
 
@@ -145,4 +202,9 @@ object QuickCommandParser {
 
         return null
     }
+
+    val STOP_PHRASES = listOf(
+        "stop", "cancel", "never mind", "ruk jao", "bas karo", "band karo",
+        "थांब", "थांबा", "रुक", "बंद कर", "थांबव"
+    )
 }

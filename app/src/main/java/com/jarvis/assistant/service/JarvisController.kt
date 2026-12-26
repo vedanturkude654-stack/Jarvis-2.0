@@ -4,11 +4,15 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.jarvis.assistant.audio.AudioSessionRouter
+import com.jarvis.assistant.data.AppPreferencesStore
 import com.jarvis.assistant.data.JarvisPreferences
+import com.jarvis.assistant.data.NoteStore
 import com.jarvis.assistant.data.VoiceOption
 import com.jarvis.assistant.data.WakeLanguageMode
 import com.jarvis.assistant.data.WakePhrases
@@ -21,6 +25,7 @@ import com.jarvis.assistant.persona.PersonaRouter
 import com.jarvis.assistant.persona.PersonalityProfile
 import com.jarvis.assistant.persona.PersonalityStore
 import com.jarvis.assistant.planner.AgentTaskRunner
+import com.jarvis.assistant.planner.TaskHistoryStore
 import com.jarvis.assistant.planner.TaskPlanner
 import com.jarvis.assistant.planner.TaskProgress
 import com.jarvis.assistant.routines.JarvisRoutine
@@ -28,12 +33,16 @@ import com.jarvis.assistant.routines.RoutineStore
 import com.jarvis.assistant.search.GeminiGroundedSearchRepository
 import com.jarvis.assistant.search.GroundedAnswer
 import com.jarvis.assistant.search.SafeUrlValidator
+import com.jarvis.assistant.tools.MusicToolExecutor
 import com.jarvis.assistant.tools.QuickCommandParser
 import com.jarvis.assistant.tools.ToolDispatcher
 import com.jarvis.assistant.ui.orb.OrbPresetStore
 import com.jarvis.assistant.ui.orb.OrbState
 import com.jarvis.assistant.vision.CameraVisionStreamer
+import com.jarvis.assistant.vision.ImageVisionAnalyzer
 import com.jarvis.assistant.vision.ScreenShareBridge
+import com.jarvis.assistant.vision.ScreenVisionService
+import com.jarvis.assistant.vision.VisionAnalysisResult
 import com.jarvis.assistant.voiceauth.SpeakerVoiceLock
 import com.jarvis.assistant.wake.WakeWordEngine
 import kotlinx.coroutines.CoroutineScope
@@ -60,7 +69,8 @@ data class JarvisUiState(
     val wakeWordEnabled: Boolean = true,
     val wakeLanguageMode: WakeLanguageMode = WakeLanguageMode.EN_US,
     val darkTheme: Boolean = true,
-    val accessibilityEnabled: Boolean = false,
+    val screenVisionActive: Boolean = false,
+    val overlayGranted: Boolean = false,
     val personaHandoffsEnabled: Boolean = true,
     val personaAccentsEnabled: Boolean = true,
     val activePersona: Persona = Persona.JARVIS,
@@ -84,6 +94,10 @@ data class JarvisUiState(
     val personalitySwitchToken: Int = 0,
     val memoryCount: Int = 0,
     val memoryLearningEnabled: Boolean = true,
+    val preferredMusicApp: String? = null,
+    val notesCount: Int = 0,
+    val taskHistoryCount: Int = 0,
+    val activeVisionResult: VisionAnalysisResult? = null,
     val latestAnswer: GroundedAnswer? = null,
     val lastUserTranscript: String? = null,
     val lastAssistantTranscript: String? = null,
@@ -92,7 +106,7 @@ data class JarvisUiState(
     val wakeServiceStatus: WakeServiceStatus = WakeServiceStatus.STOPPED
 )
 
-/** Singleton arbiter owning wake word supervision, mic handoffs, routines, live task progress, and grounded search state. */
+/** Singleton arbiter owning wake word supervision, mic handoffs, Agent Mode, smart tasks, and on-demand Vision. */
 class JarvisController private constructor(context: Context) {
 
     private val appContext = context.applicationContext
@@ -102,10 +116,16 @@ class JarvisController private constructor(context: Context) {
     private var transcriptClearJob: Job? = null
     private var progressClearJob: Job? = null
     @Volatile private var wakeSupervisor: ((reason: String, shouldRetry: Boolean) -> Unit)? = null
+    @Volatile private var screenVisionRequester: (() -> Boolean)? = null
 
     val preferences = JarvisPreferences(appContext)
     val personalityStore = PersonalityStore(appContext)
     val routineStore = RoutineStore(appContext)
+    val noteStore = NoteStore(appContext)
+    val appPreferencesStore = AppPreferencesStore(appContext)
+    val taskHistoryStore = TaskHistoryStore(appContext)
+    val musicToolExecutor = MusicToolExecutor(appContext, appPreferencesStore)
+    val imageVisionAnalyzer = ImageVisionAnalyzer(preferences)
     val taskPlanner = TaskPlanner()
     val memoryStore = com.jarvis.assistant.memory.MemoryStore(
         context = appContext,
@@ -126,6 +146,13 @@ class JarvisController private constructor(context: Context) {
         routineStore = routineStore,
         searchRepository = searchRepository,
         memoryStore = memoryStore,
+        noteStore = noteStore,
+        appPrefsStore = appPreferencesStore,
+        musicExecutor = musicToolExecutor,
+        taskHistoryStore = taskHistoryStore,
+        onStartScreenVision = { requestScreenVisionFromUiOrVoice() },
+        onStopScreenVision = { stopScreenVision() },
+        onAnalyzeScreen = { question -> analyzeCurrentScreenSync(question) },
         onGroundedAnswer = { answer -> _uiState.update { it.copy(latestAnswer = answer) } },
         onVoiceUpdated = { voice -> _uiState.update { it.copy(selectedVoice = voice) } }
     )
@@ -134,8 +161,13 @@ class JarvisController private constructor(context: Context) {
         preferences = preferences,
         planner = taskPlanner,
         executeTool = { name, args -> toolDispatcher.execute(name, args) },
+        taskHistoryStore = taskHistoryStore,
+        routineStore = routineStore,
         onStatusHint = { hint ->
             _uiState.update { it.copy(statusText = hint.take(56)) }
+        },
+        onProgressSpeak = { line ->
+            activeSession?.speakShortUpdate(line)
         }
     )
 
@@ -220,6 +252,26 @@ class JarvisController private constructor(context: Context) {
             }
         }
         scope.launch {
+            noteStore.notes.collect { list ->
+                _uiState.update { it.copy(notesCount = list.size) }
+            }
+        }
+        scope.launch {
+            taskHistoryStore.entries.collect { list ->
+                _uiState.update { it.copy(taskHistoryCount = list.size) }
+            }
+        }
+        scope.launch {
+            appPreferencesStore.musicAppLabel.collect { lbl ->
+                _uiState.update { it.copy(preferredMusicApp = lbl) }
+            }
+        }
+        scope.launch {
+            ScreenVisionService.isRunning.collect { running ->
+                _uiState.update { it.copy(screenVisionActive = running) }
+            }
+        }
+        scope.launch {
             ServiceLogBuffer.status.collect { st ->
                 _uiState.update { it.copy(wakeServiceStatus = st) }
             }
@@ -236,7 +288,8 @@ class JarvisController private constructor(context: Context) {
             wakeWordEnabled = preferences.wakeWordEnabled.value,
             wakeLanguageMode = preferences.wakeLanguageMode.value,
             darkTheme = preferences.darkTheme.value,
-            accessibilityEnabled = JarvisAccessibilityService.isEnabled(appContext),
+            screenVisionActive = ScreenVisionService.isRunning.value,
+            overlayGranted = Settings.canDrawOverlays(appContext),
             personaHandoffsEnabled = preferences.personaHandoffsEnabled.value,
             personaAccentsEnabled = preferences.personaAccentsEnabled.value,
             activePersona = active,
@@ -257,6 +310,9 @@ class JarvisController private constructor(context: Context) {
             batteryUnrestricted = isBatteryOptimizationIgnored(),
             memoryCount = memoryStore.memories.value.size,
             memoryLearningEnabled = memoryStore.learningEnabled.value,
+            preferredMusicApp = appPreferencesStore.musicAppLabel.value,
+            notesCount = noteStore.notes.value.size,
+            taskHistoryCount = taskHistoryStore.entries.value.size,
             routineCount = routineStore.routines.value.size,
             wakeServiceStatus = ServiceLogBuffer.status.value,
             statusText = computeStatusText(OrbState.STANDBY, preferences.hasStoredApiKey(), null)
@@ -265,6 +321,10 @@ class JarvisController private constructor(context: Context) {
 
     fun attachWakeServiceSupervisor(callback: (reason: String, shouldRetry: Boolean) -> Unit) {
         wakeSupervisor = callback
+    }
+
+    fun attachScreenVisionRequester(callback: () -> Boolean) {
+        screenVisionRequester = callback
     }
 
     fun isExternalAudioBusy(): Boolean = audioRouter.isExternalCallOrAudioBusy()
@@ -278,14 +338,14 @@ class JarvisController private constructor(context: Context) {
             ServiceLogBuffer.status.value != WakeServiceStatus.ERROR
 
     fun refreshSystemState() {
-        val acc = JarvisAccessibilityService.isEnabled(appContext)
         val notif = JarvisNotificationListenerService.isEnabled(appContext)
         val hasKey = preferences.hasStoredApiKey()
         val active = preferences.activePersona.value
         val profile = personalityStore.profileFor(active)
         _uiState.update { cur ->
             cur.copy(
-                accessibilityEnabled = acc,
+                screenVisionActive = ScreenVisionService.isRunning.value,
+                overlayGranted = Settings.canDrawOverlays(appContext),
                 notificationListenerEnabled = notif,
                 hasApiKey = hasKey,
                 maskedApiKey = preferences.maskedApiKey.value,
@@ -312,6 +372,9 @@ class JarvisController private constructor(context: Context) {
                 batteryUnrestricted = isBatteryOptimizationIgnored(),
                 memoryCount = memoryStore.memories.value.size,
                 memoryLearningEnabled = memoryStore.learningEnabled.value,
+                preferredMusicApp = appPreferencesStore.musicAppLabel.value,
+                notesCount = noteStore.notes.value.size,
+                taskHistoryCount = taskHistoryStore.entries.value.size,
                 routineCount = routineStore.routines.value.size,
                 wakeServiceStatus = ServiceLogBuffer.status.value,
                 statusText = computeStatusText(cur.orbState, hasKey, cur.transientError)
@@ -348,13 +411,23 @@ class JarvisController private constructor(context: Context) {
 
     /**
      * Executes a silent/typed command from HomeScreen:
+     * 0. Stop phrases ("stop", "थांब") or mid-run steering while Agent Mode is active
      * 1. Matches a built-in/custom multi-step routine first (zero latency)
-     * 2. Matches common direct device/math/navigation commands (zero latency)
-     * 3. Forwards to the active Gemini Live session, or falls back to in-app search notice
+     * 2. Matches common direct device/math/music/vision/navigation commands (zero latency)
+     * 3. Forwards to active Gemini Live session, live grounded search, or Agent Mode
      */
     fun submitCommand(rawText: String) {
         val text = rawText.trim()
         if (text.isBlank()) return
+        if (QuickCommandParser.isStopPhrase(text) && (agentTaskRunner.isRunning() || taskPlanner.progress.value?.isRunning == true)) {
+            cancelCurrentTask()
+            return
+        }
+        if (agentTaskRunner.isRunning()) {
+            updateUserTranscript(text)
+            agentTaskRunner.steer(text)
+            return
+        }
         scope.launch {
             val routine = QuickCommandParser.matchRoutine(text, routineStore)
             if (routine != null) {
@@ -377,8 +450,16 @@ class JarvisController private constructor(context: Context) {
                         val mv = outcome.response.get("media_volume_percent")?.asInt ?: 0
                         "battery $b%$chg · $net · media $mv%"
                     }
-                    ok -> parsed.label
-                    else -> outcome.response.get("error")?.asString ?: "could not run command"
+                    parsed.tool == "play_music" && !ok && outcome.response.get("error")?.asString == "music_app_not_set" -> {
+                        val apps = outcome.response.getAsJsonArray("installed_music_apps")
+                            ?.mapNotNull { it.asString }?.joinToString(", ").orEmpty()
+                        if (apps.isNotBlank()) "Which music app should I use? Say 'use <app> from now': $apps"
+                        else "No music app found on this phone."
+                    }
+                    parsed.tool == "play_music" && ok && outcome.response.get("auto_started")?.asBoolean == false ->
+                        outcome.response.get("message")?.asString ?: "Opened search results — tap a song to play."
+                    ok -> outcome.response.get("message")?.asString ?: parsed.label
+                    else -> outcome.response.get("message")?.asString ?: outcome.response.get("error")?.asString ?: "could not run command"
                 }
                 updateAssistantTranscript(reply)
                 _uiState.update { it.copy(statusText = reply.lowercase().take(56)) }
@@ -390,8 +471,6 @@ class JarvisController private constructor(context: Context) {
             }
             updateUserTranscript(text)
             if (preferences.hasStoredApiKey()) {
-                // Queue text inside the live session so it sends immediately on setupComplete (no race condition).
-                // For question/research queries when idle, run live Gemini grounded search right inside Jarvis!
                 val isQuestion = text.contains('?') ||
                     Regex("^(what|who|where|when|why|how|which|tell me|explain|search|find|latest|news|weather|price|score)\\b", RegexOption.IGNORE_CASE)
                         .containsMatchIn(text)
@@ -407,7 +486,6 @@ class JarvisController private constructor(context: Context) {
                     }
                     updateAssistantTranscript(result.answerText)
                 } else {
-                    // Run complex multi-step commands autonomously end-to-end without waiting on turn-by-turn voice prompts.
                     _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "planning...") }
                     val goalResult = agentTaskRunner.runGoal(text)
                     updateAssistantTranscript(goalResult.summary)
@@ -435,6 +513,114 @@ class JarvisController private constructor(context: Context) {
 
     fun deleteCustomRoutine(idOrName: String): Boolean =
         routineStore.deleteCustomRoutine(idOrName)
+
+    fun saveNote(title: String, content: String) {
+        noteStore.createOrUpdate(title, content)
+    }
+
+    fun deleteNote(id: String) {
+        noteStore.delete(id)
+    }
+
+    fun deleteTaskHistoryEntry(id: String) {
+        taskHistoryStore.delete(id)
+    }
+
+    fun clearTaskHistory() {
+        taskHistoryStore.clearAll()
+    }
+
+    fun setPreferredMusicApp(nameOrPkg: String): Boolean {
+        val res = musicToolExecutor.setPreferredMusicApp(nameOrPkg)
+        return res.get("ok")?.asBoolean == true
+    }
+
+    fun clearPreferredMusicApp() {
+        appPreferencesStore.clearMusicApp()
+    }
+
+    fun requestScreenVisionFromUiOrVoice(): Boolean {
+        if (ScreenVisionService.isRunning.value) return true
+        return screenVisionRequester?.invoke() ?: false
+    }
+
+    fun startScreenVisionService(resultCode: Int, data: Intent) {
+        ScreenVisionService.start(appContext, resultCode, data)
+    }
+
+    fun stopScreenVision() {
+        ScreenVisionService.stop(appContext)
+    }
+
+    suspend fun analyzeCurrentScreenSync(question: String): VisionAnalysisResult? {
+        val frame = ScreenVisionService.captureCurrentFrame() ?: return null
+        return try {
+            val result = imageVisionAnalyzer.analyzeBitmap(frame, question, isScreenCapture = true)
+            _uiState.update { it.copy(activeVisionResult = result) }
+            result
+        } finally {
+            frame.recycle()
+        }
+    }
+
+    fun analyzeCurrentScreenAsync(question: String = ImageVisionAnalyzer.DEFAULT_PROMPT) {
+        scope.launch {
+            _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "reading screen...") }
+            val result = analyzeCurrentScreenSync(question)
+                ?: VisionAnalysisResult(
+                    ok = false,
+                    question = question,
+                    answerText = "Screen Vision is not active yet. Tap Screen Vision or say 'look at my screen' first.",
+                    error = "screen_vision_inactive"
+                )
+            _uiState.update { cur ->
+                cur.copy(
+                    activeVisionResult = result,
+                    orbState = if (activeSession?.isActive() == true) cur.orbState else OrbState.STANDBY,
+                    statusText = computeStatusText(OrbState.STANDBY, cur.hasApiKey, null)
+                )
+            }
+            updateAssistantTranscript(result.answerText)
+        }
+    }
+
+    fun analyzeImageUri(uri: Uri, question: String = ImageVisionAnalyzer.DEFAULT_PROMPT) {
+        scope.launch {
+            _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "reading image...") }
+            val result = imageVisionAnalyzer.analyzeUri(appContext, uri, question)
+            _uiState.update { cur ->
+                cur.copy(
+                    activeVisionResult = result,
+                    orbState = if (activeSession?.isActive() == true) cur.orbState else OrbState.STANDBY,
+                    statusText = computeStatusText(OrbState.STANDBY, cur.hasApiKey, null)
+                )
+            }
+            updateAssistantTranscript(result.answerText)
+        }
+    }
+
+    fun analyzeCameraBitmap(bitmap: Bitmap, question: String = ImageVisionAnalyzer.DEFAULT_PROMPT) {
+        scope.launch {
+            _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "reading photo...") }
+            val result = try {
+                imageVisionAnalyzer.analyzeBitmap(bitmap, question, isScreenCapture = false)
+            } finally {
+                runCatching { bitmap.recycle() }
+            }
+            _uiState.update { cur ->
+                cur.copy(
+                    activeVisionResult = result,
+                    orbState = if (activeSession?.isActive() == true) cur.orbState else OrbState.STANDBY,
+                    statusText = computeStatusText(OrbState.STANDBY, cur.hasApiKey, null)
+                )
+            }
+            updateAssistantTranscript(result.answerText)
+        }
+    }
+
+    fun dismissVisionResult() {
+        _uiState.update { it.copy(activeVisionResult = null) }
+    }
 
     /** Atomically switches active personality, orb style, colors, and voice together. */
     fun applyPersonaAtomically(persona: Persona): PersonalityProfile {
@@ -592,6 +778,8 @@ class JarvisController private constructor(context: Context) {
                     personaRouter = personaRouter,
                     gamingModeManager = gamingModeManager,
                     isVoiceVerifiedForSwitch = { speakerVoiceLock.isLastVoiceVerified() },
+                    isTaskRunning = { agentTaskRunner.isRunning() },
+                    onSteerRunningTask = { correction -> agentTaskRunner.steer(correction) },
                     onStateChange = { next ->
                         _uiState.update { cur ->
                             cur.copy(

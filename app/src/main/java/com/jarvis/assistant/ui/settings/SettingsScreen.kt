@@ -41,6 +41,8 @@ fun SettingsScreen(
     onOpenPersonalities: () -> Unit,
     onOpenMemory: () -> Unit,
     onOpenRoutines: () -> Unit,
+    onOpenNotes: () -> Unit,
+    onOpenTaskHistory: () -> Unit,
     onOpenServiceLogs: () -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
     onToggleCrowdMode: (Boolean) -> Unit,
@@ -51,11 +53,12 @@ fun SettingsScreen(
     onTogglePersonaAccents: (Boolean) -> Unit,
     onToggleGamingMode: (Boolean) -> Unit,
     onToggleVisionMode: (Boolean) -> Unit,
-    onRequestScreenShare: () -> Unit,
+    onRequestScreenVision: () -> Unit,
+    onStopScreenVision: () -> Unit,
+    onRequestOverlayPermission: () -> Unit,
     onToggleNotificationReader: (Boolean) -> Unit,
     onToggleOpenSearchInChrome: (Boolean) -> Unit,
     onOpenNotificationSettings: () -> Unit,
-    onOpenPhoneControl: () -> Unit,
     onTogglePersonaHandoffs: (Boolean) -> Unit,
     onOpenBatterySettings: () -> Unit
 ) {
@@ -99,7 +102,7 @@ fun SettingsScreen(
                 onClick = onOpenPersonalities
             )
             SettingsNavRow(
-                label = "memory",
+                label = "memory & preferences",
                 value = if (!uiState.memoryLearningEnabled) "paused" else "${uiState.memoryCount} saved",
                 testTag = "settings_memory_row",
                 onClick = onOpenMemory
@@ -109,6 +112,18 @@ fun SettingsScreen(
                 value = "${uiState.routineCount} workflows",
                 testTag = "settings_routines_row",
                 onClick = onOpenRoutines
+            )
+            SettingsNavRow(
+                label = "notes",
+                value = "${uiState.notesCount} saved",
+                testTag = "settings_notes_row",
+                onClick = onOpenNotes
+            )
+            SettingsNavRow(
+                label = "task history",
+                value = "${uiState.taskHistoryCount} runs",
+                testTag = "settings_task_history_row",
+                onClick = onOpenTaskHistory
             )
             HairlineDivider()
 
@@ -180,7 +195,7 @@ fun SettingsScreen(
             )
             HairlineDivider()
 
-            // 6. Vision & Notifications
+            // 6. Screen & Image Vision (on demand only) + Notifications
             SettingsSwitchRow(
                 label = "camera vision",
                 description = "send frames only during live calls",
@@ -189,10 +204,18 @@ fun SettingsScreen(
                 testTag = "settings_vision_switch"
             )
             SettingsNavRow(
-                label = "screen share",
-                value = "capture",
-                testTag = "settings_screen_share_row",
-                onClick = onRequestScreenShare
+                label = "screen vision",
+                value = if (uiState.screenVisionActive) "active (tap to stop)" else "on demand",
+                testTag = "settings_screen_vision_row",
+                onClick = {
+                    if (uiState.screenVisionActive) onStopScreenVision() else onRequestScreenVision()
+                }
+            )
+            SettingsNavRow(
+                label = "floating jarvis button",
+                value = if (uiState.overlayGranted) "allowed" else "allow overlay",
+                testTag = "settings_overlay_row",
+                onClick = onRequestOverlayPermission
             )
             SettingsNavRow(
                 label = "notification access",
@@ -209,19 +232,13 @@ fun SettingsScreen(
             )
             HairlineDivider()
 
-            // 7. Phone Control & Search
+            // 7. Search preference
             SettingsSwitchRow(
                 label = "open search in chrome",
                 description = if (uiState.openSearchInChrome) "opens Google Search results in Chrome" else "keeps answers inside Jarvis only",
                 checked = uiState.openSearchInChrome,
                 onCheckedChange = onToggleOpenSearchInChrome,
                 testTag = "settings_open_search_chrome_switch"
-            )
-            SettingsNavRow(
-                label = "phone control",
-                value = if (uiState.accessibilityEnabled) "on" else "off",
-                testTag = "settings_phone_control_row",
-                onClick = onOpenPhoneControl
             )
             HairlineDivider()
 

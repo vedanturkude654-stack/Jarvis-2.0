@@ -35,8 +35,25 @@ class QuickCommandParserTest {
         assertEquals("Pune Station", nav?.args?.get("destination")?.asString)
 
         val play = QuickCommandParser.parseDirectCommand("play lofi beats")
-        assertEquals("play_media_query", play?.tool)
+        assertEquals("play_music", play?.tool)
         assertEquals("lofi beats", play?.args?.get("query")?.asString)
+
+        val prefEn = QuickCommandParser.parseDirectCommand("use Spotify from now")
+        assertEquals("set_music_app", prefEn?.tool)
+        assertEquals("Spotify", prefEn?.args?.get("app_name")?.asString)
+
+        val prefMr = QuickCommandParser.parseDirectCommand("गाण्यासाठी YouTube वापर")
+        assertEquals("set_music_app", prefMr?.tool)
+        assertEquals("YouTube", prefMr?.args?.get("app_name")?.asString)
+
+        val look = QuickCommandParser.parseDirectCommand("look at my screen")
+        assertEquals("start_screen_vision", look?.tool)
+
+        val stopLook = QuickCommandParser.parseDirectCommand("stop looking")
+        assertEquals("stop_screen_vision", stopLook?.tool)
+
+        assertTrue(QuickCommandParser.isStopPhrase("stop"))
+        assertTrue(QuickCommandParser.isStopPhrase("थांब"))
 
         val calc = QuickCommandParser.parseDirectCommand("250 * 1.18")
         assertEquals("calculate", calc?.tool)

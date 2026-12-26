@@ -49,7 +49,7 @@ fun SetupGuideScreen(
     onOpenApiKey: () -> Unit,
     onRequestMicAndNotif: () -> Unit,
     onAllowUnrestrictedBattery: () -> Unit,
-    onOpenPhoneControl: () -> Unit,
+    onOpenScreenVision: () -> Unit,
     onOpenVoiceLock: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
     onToggleCrowdMode: (Boolean) -> Unit,
@@ -65,7 +65,7 @@ fun SetupGuideScreen(
         micGranted,
         notifGranted,
         uiState.batteryUnrestricted,
-        uiState.accessibilityEnabled,
+        uiState.overlayGranted,
         uiState.voiceLockEnrolled
     ).count { it }
     val totalChecklist = 6
@@ -176,12 +176,12 @@ fun SetupGuideScreen(
                 HairlineDivider()
 
                 SetupStepRow(
-                    title = "phone control (accessibility)",
-                    tag = "for complex tasks",
-                    detail = "Lets Jarvis complete multi-step actions inside other apps from a single prompt (never touches banking/passwords).",
-                    done = uiState.accessibilityEnabled,
-                    actionLabel = if (uiState.accessibilityEnabled) "on" else "turn on",
-                    onClick = onOpenPhoneControl
+                    title = "screen vision & floating button",
+                    tag = "optional",
+                    detail = "Lets Jarvis read your screen on demand (after Android's capture popup) via a floating J button — never taps or types in other apps, and never saves screenshots.",
+                    done = uiState.overlayGranted,
+                    actionLabel = if (uiState.overlayGranted) "ready" else "allow",
+                    onClick = onOpenScreenVision
                 )
                 HairlineDivider()
 
@@ -262,22 +262,23 @@ fun SetupGuideScreen(
                 )
                 HairlineDivider()
 
-                SectionLabel("4. complete complex work in one prompt")
+                SectionLabel("4. agent mode & smart tasks (no accessibility)")
                 GuideParagraph(
-                    heading = "Autonomous multi-step goals",
-                    body = "Give the FULL goal in one sentence. Jarvis runs all steps end-to-end with live progress — no need to guide him step by step:\n" +
-                        "• \"Mute ring, turn off flashlight, and start a 10 minute timer\"\n" +
-                        "• \"Open YouTube and play lo-fi study music\"\n" +
-                        "• \"Draft a WhatsApp to Mom saying I'll be late\"\n" +
-                        "• \"Navigate to Pune Station by car\"\n" +
-                        "Say \"stop\", \"cancel\", or \"bas karo\" anytime to abort."
+                    heading = "Safe tool-only multi-step goals",
+                    body = "Give a full goal in Marathi, Hindi, or English — Jarvis shows the plan on screen, runs direct app tools, speaks short updates, lets you steer mid-run, and records deletable task history. Jarvis does NOT use Accessibility permission or tap inside other apps:\n" +
+                        "• \"उद्या सकाळी ७ चा अलार्म लाव आणि अभ्यासाची नोट बनव\"\n" +
+                        "• \"Use Spotify from now\" or \"गाण्यासाठी YouTube वापर\"\n" +
+                        "• \"Play lo-fi study beats\" (remembers your preferred music app)\n" +
+                        "Say \"stop\" or \"थांब\" anytime to cancel remaining steps."
                 )
                 HairlineDivider()
 
-                SectionLabel("5. all replies & research inside jarvis")
+                SectionLabel("5. screen & image vision (on demand)")
                 GuideParagraph(
-                    heading = "Like Gemini & ChatGPT",
-                    body = "Ask any question by voice or tap \"ask or command...\" to type. Jarvis runs live Gemini + Google Search grounding with clickable citations and follow-up chips right inside the app — Chrome never opens automatically."
+                    heading = "Camera, gallery, Share menu & floating J",
+                    body = "• Tap camera/gallery on Home, or Share any image to Jarvis to read Hindi, Marathi, or English text, documents, and questions.\n" +
+                        "• Say \"look at my screen\" to start MediaProjection with a visible Stop notification and optional floating J button.\n" +
+                        "• Only one frame is sent when you ask — never saved to disk. Say \"stop looking\" to end screen access."
                 )
                 HairlineDivider()
 
@@ -289,10 +290,10 @@ fun SetupGuideScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
+                        "उद्या सकाळी ७ चा अलार्म लाव आणि अभ्यासाची नोट बनव" to "Marathi Agent Mode multi-step plan",
                         "check phone status" to "Check battery, network & volumes",
-                        "focus mode" to "Run Focus routine (mute, dim, 25m timer)",
-                        "calculate 1450 * 1.18" to "Instant offline math calculator",
-                        "What are the latest AI breakthroughs today?" to "Test live in-app research"
+                        "focus mode" to "Run Focus routine (mute, 25m timer)",
+                        "calculate 1450 * 1.18" to "Instant offline math calculator"
                     ).forEach { (cmd, desc) ->
                         Row(
                             modifier = Modifier

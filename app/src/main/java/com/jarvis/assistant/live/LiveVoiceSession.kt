@@ -31,6 +31,8 @@ class LiveVoiceSession(
     private val personaRouter: PersonaRouter,
     private val gamingModeManager: GamingModeManager,
     private val isVoiceVerifiedForSwitch: () -> Boolean,
+    private val isTaskRunning: () -> Boolean = { false },
+    private val onSteerRunningTask: (String) -> Unit = {},
     private val onStateChange: (OrbState) -> Unit,
     private val onAudioLevel: (Float) -> Unit,
     private val onPersonaChanged: (Persona) -> Unit,
@@ -154,6 +156,15 @@ class LiveVoiceSession(
         return liveClient.sendClientText(text)
     }
 
+    /** Speaks a concise progress update during Agent Mode without polluting user transcript history. */
+    fun speakShortUpdate(text: String) {
+        if (!active.get() || !setupReady) return
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        lastActivityMs = System.currentTimeMillis()
+        liveClient.sendClientText("Speak ONLY this short progress update naturally in 1 sentence (no extra words): $clean")
+    }
+
     fun stop(playChime: Boolean = false) {
         if (!active.compareAndSet(true, false)) return
         stopRequested = true
@@ -262,8 +273,10 @@ class LiveVoiceSession(
                         }
                     }
                     val lowered = fullUser.lowercase().trim()
-                    if (lowered.length <= 28 && STOP_PHRASES.any { lowered.contains(it) }) {
+                    if (com.jarvis.assistant.tools.QuickCommandParser.isStopPhrase(lowered)) {
                         toolDispatcher.cancelCurrentTask()
+                    } else if (isTaskRunning() && text.trim().length >= 3) {
+                        onSteerRunningTask(text.trim())
                     }
                 }
 
