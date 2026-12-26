@@ -67,7 +67,7 @@ class JarvisForegroundService : Service() {
             }
             ACTION_UPDATE_STATUS -> {
                 val text = intent.getStringExtra(EXTRA_STATUS_TEXT)
-                    ?: getString(R.string.notification_listening_text)
+                    ?: dynamicWakeListeningText()
                 if (isForegrounded) {
                     notifyStatus(text)
                     return START_STICKY
@@ -90,7 +90,7 @@ class JarvisForegroundService : Service() {
         }
 
         ServiceLogBuffer.setStatus(WakeServiceStatus.STARTING)
-        val initialText = getString(R.string.notification_listening_text)
+        val initialText = dynamicWakeListeningText()
         val notification = buildNotification(initialText)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -119,6 +119,11 @@ class JarvisForegroundService : Service() {
         }
         JarvisController.get(this).ensureWakeWordRunning()
         return START_STICKY
+    }
+
+    private fun dynamicWakeListeningText(): String {
+        val persona = JarvisController.get(this).preferences.activePersona.value
+        return "listening for ${com.jarvis.assistant.data.WakePhrases.primaryPhraseFor(persona)}"
     }
 
     private fun handleWakeLoopStopped(reason: String, shouldRetry: Boolean) {
@@ -181,7 +186,7 @@ class JarvisForegroundService : Service() {
                     retryCount = 0
                     retryJob?.cancel()
                     ServiceLogBuffer.log("audio", "call/audio finished; resuming wake listener")
-                    notifyStatus(getString(R.string.notification_listening_text))
+                    notifyStatus(dynamicWakeListeningText())
                     controller.ensureWakeWordRunning()
                 } else if (retryJob?.isActive != true && controller.shouldResumeWakeListener()) {
                     // Only resume when no backoff retry is currently waiting.

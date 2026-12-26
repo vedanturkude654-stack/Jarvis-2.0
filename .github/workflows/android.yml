@@ -59,7 +59,7 @@ jobs:
         run: |
           VERSION_CODE=$(( 3 + GITHUB_RUN_NUMBER ))
           VERSION_NAME="2.1.${GITHUB_RUN_NUMBER}"
-          ./gradlew assembleDebug -PjarvisVersionCode="${VERSION_CODE}" -PjarvisVersionName="${VERSION_NAME}" -x test
+          ./gradlew testDebugUnitTest assembleDebug -PjarvisVersionCode="${VERSION_CODE}" -PjarvisVersionName="${VERSION_NAME}"
 
       - name: Upload APK
         uses: actions/upload-artifact@v7

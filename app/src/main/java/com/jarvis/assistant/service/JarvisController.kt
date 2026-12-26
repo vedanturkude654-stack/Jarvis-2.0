@@ -133,7 +133,13 @@ class JarvisController private constructor(context: Context) {
         onNameLearned = { name -> preferences.setUserName(name) }
     )
     val orbPresetStore = OrbPresetStore(appContext)
-    val voicePreviewPlayer = VoicePreviewPlayer(preferences)
+    val voicePreviewPlayer = VoicePreviewPlayer(
+        preferences = preferences,
+        onPlaybackStarted = { pauseWakeWord() },
+        onPlaybackEnded = {
+            if (activeSession?.isActive() != true) ensureWakeWordRunning()
+        }
+    )
     val speakerVoiceLock = SpeakerVoiceLock(preferences)
     val gamingModeManager = GamingModeManager(preferences.gamingModeEnabled.value)
     private val searchRepository = GeminiGroundedSearchRepository(preferences)
@@ -185,6 +191,7 @@ class JarvisController private constructor(context: Context) {
     private val wakeWordEngine = WakeWordEngine(
         context = appContext,
         languageModeProvider = { preferences.wakeLanguageMode.value },
+        activePersonaProvider = { preferences.activePersona.value },
         crowdModeProvider = { preferences.crowdModeEnabled.value },
         voiceLock = speakerVoiceLock,
         onStopped = { reason, shouldRetry ->
@@ -675,6 +682,15 @@ class JarvisController private constructor(context: Context) {
         val profile = personalityStore.profileFor(persona)
         preferences.setActivePersona(persona)
         applyOrbAndVoiceFor(profile)
+        // Hot-reload offline wake word grammar immediately without restarting the app.
+        wakeWordEngine.reloadForActivePersona()
+        if (activeSession?.isActive() != true) {
+            JarvisForegroundService.updateStatus(
+                appContext,
+                "listening for ${WakePhrases.primaryPhraseFor(persona)}",
+                showStop = true
+            )
+        }
         _uiState.update {
             it.copy(
                 activePersona = persona,
@@ -855,7 +871,8 @@ class JarvisController private constructor(context: Context) {
                                 statusText = computeStatusText(OrbState.STANDBY, cur.hasApiKey, cur.transientError)
                             )
                         }
-                        JarvisForegroundService.updateStatus(appContext, "listening for hey jarvis", showStop = true)
+                        val activeWake = WakePhrases.primaryPhraseFor(preferences.activePersona.value)
+                        JarvisForegroundService.updateStatus(appContext, "listening for $activeWake", showStop = true)
                         ensureWakeWordRunning()
                     }
                 )

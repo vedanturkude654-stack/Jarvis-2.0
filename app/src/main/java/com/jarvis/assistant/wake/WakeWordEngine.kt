@@ -12,6 +12,7 @@ import com.google.gson.JsonParser
 import com.jarvis.assistant.audio.AdaptiveNoiseGate
 import com.jarvis.assistant.data.WakeLanguageMode
 import com.jarvis.assistant.data.WakePhrases
+import com.jarvis.assistant.persona.Persona
 import com.jarvis.assistant.service.ServiceLogBuffer
 import com.jarvis.assistant.voiceauth.SpeakerVoiceLock
 import org.vosk.Model
@@ -20,15 +21,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Offline Vosk wake-word engine tuned for both quiet and crowded/noisy environments:
+ * - Dynamic wake word following the active personality ("Hey Jarvis", "Hey Maya", "Hey Friday", etc.)
+ * - Hot-reloads Recognizer grammar immediately on personality switch without restarting the app
  * - Hardware NoiseSuppressor + AcousticEchoCanceler (disables AGC in crowd mode)
  * - Software high-pass filter (~180 Hz) cutting wind, traffic, bus & bass rumble
  * - Adaptive ambient noise-floor SNR check instead of brittle fixed RMS threshold
- * - Stricter consecutive partial confirmation (3 reads in crowd mode, 2 normal)
  * - Releases AudioRecord completely BEFORE invoking onWakeDetected to prevent mic contention
  */
 class WakeWordEngine(
     private val context: Context,
     private val languageModeProvider: () -> WakeLanguageMode,
+    private val activePersonaProvider: () -> Persona = { Persona.JARVIS },
     private val crowdModeProvider: () -> Boolean = { true },
     private val voiceLock: SpeakerVoiceLock,
     private val onStopped: (reason: String, shouldRetry: Boolean) -> Unit = { _, _ -> },
@@ -42,12 +45,21 @@ class WakeWordEngine(
     private var gainControl: AutomaticGainControl? = null
     @Volatile private var lastTriggerAtMs: Long = 0L
     @Volatile private var manualStop = false
+    @Volatile private var pendingGrammarReload = false
     private var workerThread: Thread? = null
+
+    /** Hot-reloads the Vosk grammar immediately for the newly active personality (no app restart). */
+    fun reloadForActivePersona() {
+        pendingGrammarReload = true
+        val persona = activePersonaProvider()
+        ServiceLogBuffer.log("wake", "queued hot-reload -> ${WakePhrases.primaryPhraseFor(persona)}")
+    }
 
     @Synchronized
     fun start(): Boolean {
         if (!running.compareAndSet(false, true)) return true
         manualStop = false
+        pendingGrammarReload = false
 
         val loadedModel = model ?: run {
             ServiceLogBuffer.log("vosk", "loading offline wake model...")
@@ -77,14 +89,17 @@ class WakeWordEngine(
         }
         audioRecord = recorder
         attachEffects(recorder.audioSessionId, crowdMode)
-        val mode = languageModeProvider()
+        val initialMode = languageModeProvider()
+        val initialPersona = activePersonaProvider()
         ServiceLogBuffer.log(
             "audio",
-            "AudioRecord ready (${recorderResult.second}, pack=${mode.label}, crowd=$crowdMode)"
+            "AudioRecord ready (${recorderResult.second}, pack=${initialMode.label}, crowd=$crowdMode)"
         )
 
         val thread = Thread({
             var recognizer: Recognizer? = null
+            var currentPersona = initialPersona
+            var currentMode = initialMode
             var stopReason = "stopped"
             var shouldRetry = false
             var wakePhraseToEmit: String? = null
@@ -105,7 +120,7 @@ class WakeWordEngine(
                 recognizer = Recognizer(
                     loadedModel,
                     SAMPLE_RATE.toFloat(),
-                    WakePhrases.grammarFor(mode)
+                    WakePhrases.grammarFor(currentMode, currentPersona)
                 )
                 recorder.startRecording()
                 if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
@@ -114,10 +129,35 @@ class WakeWordEngine(
                     ServiceLogBuffer.log("audio", stopReason)
                     return@Thread
                 }
-                ServiceLogBuffer.log("wake", "listening for Hey Jarvis (crowdFilter=$crowdMode)")
+                ServiceLogBuffer.log(
+                    "wake",
+                    "listening for ${WakePhrases.primaryPhraseFor(currentPersona)} (crowdFilter=$crowdMode)"
+                )
 
                 val buffer = ShortArray(CHUNK_SAMPLES)
                 while (running.get()) {
+                    // Hot-swap Recognizer grammar in-place when active personality or language pack changes.
+                    if (pendingGrammarReload ||
+                        activePersonaProvider() != currentPersona ||
+                        languageModeProvider() != currentMode
+                    ) {
+                        pendingGrammarReload = false
+                        currentPersona = activePersonaProvider()
+                        currentMode = languageModeProvider()
+                        lastPartialCandidate = null
+                        partialStreak = 0
+                        runCatching { recognizer?.close() }
+                        recognizer = Recognizer(
+                            loadedModel,
+                            SAMPLE_RATE.toFloat(),
+                            WakePhrases.grammarFor(currentMode, currentPersona)
+                        )
+                        ServiceLogBuffer.log(
+                            "wake",
+                            "hot-reloaded wake word -> ${WakePhrases.primaryPhraseFor(currentPersona)}"
+                        )
+                    }
+
                     val read = recorder.read(buffer, 0, buffer.size)
                     if (read > 0) {
                         val isCrowd = crowdModeProvider()
@@ -152,12 +192,13 @@ class WakeWordEngine(
                         val speechBeatsNoise = noiseGate.isSpeechAboveFloor(avgRms, isCrowd)
                         val requiredStreak = if (isCrowd) CROWD_PARTIAL_STREAK else NORMAL_PARTIAL_STREAK
 
-                        val isFinal = recognizer.acceptWaveForm(buffer, read)
+                        val activeRecognizer = recognizer ?: continue
+                        val isFinal = activeRecognizer.acceptWaveForm(buffer, read)
                         val detectedPhrase: String? = if (isFinal) {
-                            val finalText = parseField(recognizer.result, "text")
+                            val finalText = parseField(activeRecognizer.result, "text")
                             lastPartialCandidate = null
                             partialStreak = 0
-                            if (WakePhrases.isExactWakePhrase(finalText, mode) &&
+                            if (WakePhrases.isExactWakePhrase(finalText, currentMode, currentPersona) &&
                                 (!isCrowd || speechBeatsNoise)
                             ) {
                                 finalText
@@ -165,8 +206,8 @@ class WakeWordEngine(
                                 null
                             }
                         } else {
-                            val partialText = parseField(recognizer.partialResult, "partial")
-                            val partialMatch = WakePhrases.matchWakePhraseInPartial(partialText, mode)
+                            val partialText = parseField(activeRecognizer.partialResult, "partial")
+                            val partialMatch = WakePhrases.matchWakePhraseInPartial(partialText, currentMode, currentPersona)
                             if (partialMatch != null && speechBeatsNoise) {
                                 if (lastPartialCandidate == partialMatch) {
                                     partialStreak++
@@ -206,7 +247,7 @@ class WakeWordEngine(
                                 break
                             } else {
                                 ServiceLogBuffer.log("voicelock", "wake blocked by strict voice lock")
-                                recognizer.reset()
+                                activeRecognizer.reset()
                             }
                         }
                     } else if (read < 0) {

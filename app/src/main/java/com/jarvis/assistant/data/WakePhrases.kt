@@ -1,6 +1,7 @@
 package com.jarvis.assistant.data
 
 import com.jarvis.assistant.persona.Persona
+import com.jarvis.assistant.persona.PersonalityConfig
 
 /** Supported offline wake-word language packs. */
 enum class WakeLanguageMode(val id: String, val label: String) {
@@ -14,68 +15,76 @@ enum class WakeLanguageMode(val id: String, val label: String) {
 }
 
 /**
- * Single source of truth for offline wake phrases.
- * "Hey Jarvis" stays active in every mode. Personality switching accepts strictly "send <name>" / "activate <name>".
+ * Single source of truth for dynamic offline wake phrases.
+ * Active wake word follows the selected personality from [PersonalityConfig]
+ * (e.g. "Hey Jarvis", "Hey Maya", "Hey Friday", "Hey Ultron", "Hey Venom").
  */
 object WakePhrases {
-    val PHRASES: List<String> = listOf("hey jarvis", "ok jarvis", "okay jarvis", "jarvis")
+    val PHRASES: List<String> = PersonalityConfig.specFor(Persona.JARVIS).wakePhrases + listOf("jarvis")
 
-    val SEND_ACTIVATE_PHRASES: List<String> = listOf(
-        "send jarvis", "activate jarvis",
-        "send maya", "activate maya",
-        "send friday", "activate friday",
-        "send ultron", "activate ultron",
-        "send venom", "activate venom"
-    )
+    val SEND_ACTIVATE_PHRASES: List<String> = PersonalityConfig.ALL.flatMap { spec ->
+        val name = spec.persona.id.lowercase()
+        listOf("send $name", "activate $name", "$name mode", "switch to $name")
+    }
 
-    val HINGLISH_MARATHI_PHRASES: List<String> = listOf(
-        "are jarvis",
-        "jarvis aik"
-    ) + SEND_ACTIVATE_PHRASES
+    val HINGLISH_MARATHI_PHRASES: List<String> = localizedPhrasesFor(Persona.JARVIS) + SEND_ACTIVATE_PHRASES
 
-    val EN_GRAMMAR_JSON: String = buildString {
+    fun primaryPhraseFor(persona: Persona): String =
+        PersonalityConfig.specFor(persona).primaryWakePhrase
+
+    private fun localizedPhrasesFor(persona: Persona): List<String> {
+        val name = persona.id.lowercase()
+        return listOf("are $name", "sun $name", "$name aik")
+    }
+
+    fun phrasesFor(
+        mode: WakeLanguageMode,
+        activePersona: Persona = Persona.JARVIS
+    ): List<String> {
+        val spec = PersonalityConfig.specFor(activePersona)
+        val activeBase = spec.wakePhrases + listOf(spec.persona.id.lowercase())
+        val localized = if (mode == WakeLanguageMode.HINGLISH_MARATHI) {
+            localizedPhrasesFor(activePersona)
+        } else {
+            emptyList()
+        }
+        return (activeBase + localized + SEND_ACTIVATE_PHRASES).distinct()
+    }
+
+    fun grammarFor(
+        mode: WakeLanguageMode,
+        activePersona: Persona = Persona.JARVIS
+    ): String = buildString {
         append('[')
-        (PHRASES + SEND_ACTIVATE_PHRASES).distinct().forEach { phrase ->
+        phrasesFor(mode, activePersona).forEach { phrase ->
             append('"').append(phrase).append("\",")
         }
         append("\"[unk]\"]")
     }
 
-    val HINGLISH_MARATHI_GRAMMAR_JSON: String = buildString {
-        append('[')
-        (PHRASES + HINGLISH_MARATHI_PHRASES).distinct().forEach { phrase ->
-            append('"').append(phrase).append("\",")
-        }
-        append("\"[unk]\"]")
-    }
-
-    fun grammarFor(mode: WakeLanguageMode): String = when (mode) {
-        WakeLanguageMode.EN_US -> EN_GRAMMAR_JSON
-        WakeLanguageMode.HINGLISH_MARATHI -> HINGLISH_MARATHI_GRAMMAR_JSON
-    }
-
-    fun phrasesFor(mode: WakeLanguageMode): List<String> = when (mode) {
-        WakeLanguageMode.EN_US -> (PHRASES + SEND_ACTIVATE_PHRASES).distinct()
-        WakeLanguageMode.HINGLISH_MARATHI -> (PHRASES + HINGLISH_MARATHI_PHRASES).distinct()
-    }
-
-    fun isExactWakePhrase(text: String, mode: WakeLanguageMode = WakeLanguageMode.EN_US): Boolean {
+    fun isExactWakePhrase(
+        text: String,
+        mode: WakeLanguageMode = WakeLanguageMode.EN_US,
+        activePersona: Persona = Persona.JARVIS
+    ): Boolean {
         val normalized = normalize(text)
-        if (PHRASES.contains(normalized) || SEND_ACTIVATE_PHRASES.contains(normalized)) return true
-        return mode == WakeLanguageMode.HINGLISH_MARATHI &&
-            HINGLISH_MARATHI_PHRASES.contains(normalized)
+        return phrasesFor(mode, activePersona).contains(normalized)
     }
 
     /**
      * Matches multi-word wake phrases inside streaming Vosk partial output so activation
-     * does not wait for trailing silence. Deliberately skips bare single-word "jarvis"
+     * does not wait for trailing silence. Deliberately skips bare single-word names
      * in partials to avoid false triggers during normal conversation or TV audio.
      */
-    fun matchWakePhraseInPartial(text: String, mode: WakeLanguageMode = WakeLanguageMode.EN_US): String? {
+    fun matchWakePhraseInPartial(
+        text: String,
+        mode: WakeLanguageMode = WakeLanguageMode.EN_US,
+        activePersona: Persona = Persona.JARVIS
+    ): String? {
         val normalized = normalize(text)
         if (normalized.isEmpty() || normalized == "[unk]") return null
 
-        val candidates = phrasesFor(mode)
+        val candidates = phrasesFor(mode, activePersona)
             .filter { it.contains(' ') }
             .sortedByDescending { it.length }
         for (phrase in candidates) {
@@ -85,14 +94,16 @@ object WakePhrases {
         return null
     }
 
-    /** Maps strictly "send <name>" / "activate <name>" wake triggers to a target persona. */
-    fun targetPersonaFor(text: String): Persona? = when (normalize(text)) {
-        "send jarvis", "activate jarvis" -> Persona.JARVIS
-        "send maya", "activate maya" -> Persona.MAYA
-        "send friday", "activate friday" -> Persona.FRIDAY
-        "send ultron", "activate ultron" -> Persona.ULTRON
-        "send venom", "activate venom" -> Persona.VENOM
-        else -> null
+    /** Maps explicit wake-time persona switch phrases to the target persona. */
+    fun targetPersonaFor(text: String): Persona? {
+        val norm = normalize(text)
+        for (spec in PersonalityConfig.ALL) {
+            val id = spec.persona.id.lowercase()
+            if (norm == "send $id" || norm == "activate $id" || norm == "$id mode" || norm == "switch to $id") {
+                return spec.persona
+            }
+        }
+        return null
     }
 
     private fun normalize(text: String): String =

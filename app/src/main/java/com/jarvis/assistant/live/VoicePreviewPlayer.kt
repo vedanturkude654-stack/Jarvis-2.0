@@ -16,7 +16,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Saves a selected voice, requests a short Live preview line, plays audio, and closes cleanly. */
 class VoicePreviewPlayer(
-    private val preferences: JarvisPreferences
+    private val preferences: JarvisPreferences,
+    private val onPlaybackStarted: () -> Unit = {},
+    private val onPlaybackEnded: () -> Unit = {}
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var activeClient: GeminiLiveClient? = null
@@ -64,6 +66,7 @@ class VoicePreviewPlayer(
 
         _previewError.value = null
         _playingVoice.value = voice
+        onPlaybackStarted()
 
         scope.launch {
             val done = CompletableDeferred<Unit>()
@@ -126,11 +129,13 @@ class VoicePreviewPlayer(
     }
 
     fun stop() {
+        val hadActive = activeClient != null || activePlayer != null || _playingVoice.value != null
         activeClient?.close()
         activeClient = null
         activePlayer?.stop()
         activePlayer = null
         _playingVoice.value = null
+        if (hadActive) onPlaybackEnded()
     }
 
     companion object {
