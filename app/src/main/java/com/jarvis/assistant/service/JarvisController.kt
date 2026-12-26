@@ -69,6 +69,7 @@ data class JarvisUiState(
     val wakeWordEnabled: Boolean = true,
     val wakeLanguageMode: WakeLanguageMode = WakeLanguageMode.EN_US,
     val darkTheme: Boolean = true,
+    val accessibilityEnabled: Boolean = false,
     val screenVisionActive: Boolean = false,
     val overlayGranted: Boolean = false,
     val personaHandoffsEnabled: Boolean = true,
@@ -288,6 +289,7 @@ class JarvisController private constructor(context: Context) {
             wakeWordEnabled = preferences.wakeWordEnabled.value,
             wakeLanguageMode = preferences.wakeLanguageMode.value,
             darkTheme = preferences.darkTheme.value,
+            accessibilityEnabled = JarvisAccessibilityService.isEnabled(appContext),
             screenVisionActive = ScreenVisionService.isRunning.value,
             overlayGranted = Settings.canDrawOverlays(appContext),
             personaHandoffsEnabled = preferences.personaHandoffsEnabled.value,
@@ -344,6 +346,7 @@ class JarvisController private constructor(context: Context) {
         val profile = personalityStore.profileFor(active)
         _uiState.update { cur ->
             cur.copy(
+                accessibilityEnabled = JarvisAccessibilityService.isEnabled(appContext),
                 screenVisionActive = ScreenVisionService.isRunning.value,
                 overlayGranted = Settings.canDrawOverlays(appContext),
                 notificationListenerEnabled = notif,
@@ -449,6 +452,36 @@ class JarvisController private constructor(context: Context) {
                         val net = outcome.response.get("network")?.asString ?: "unknown"
                         val mv = outcome.response.get("media_volume_percent")?.asInt ?: 0
                         "battery $b%$chg · $net · media $mv%"
+                    }
+                    parsed.tool == "read_screen" && ok -> {
+                        val screenText = outcome.response.get("screen_text")?.asString.orEmpty()
+                        val src = outcome.response.get("source")?.asString ?: "screen"
+                        _uiState.update {
+                            it.copy(
+                                activeVisionResult = VisionAnalysisResult(
+                                    ok = true,
+                                    question = text,
+                                    answerText = screenText
+                                )
+                            )
+                        }
+                        "read screen via $src"
+                    }
+                    parsed.tool == "read_screen" && !ok -> {
+                        val msg = outcome.response.get("message")?.asString
+                            ?: "This screen is protected or unreadable."
+                        _uiState.update {
+                            it.copy(
+                                activeVisionResult = VisionAnalysisResult(
+                                    ok = false,
+                                    question = text,
+                                    answerText = msg,
+                                    isProtectedOrUnreadable = outcome.response.get("protected_or_unreadable")?.asBoolean == true,
+                                    error = outcome.response.get("error")?.asString
+                                )
+                            )
+                        }
+                        msg
                     }
                     parsed.tool == "play_music" && !ok && outcome.response.get("error")?.asString == "music_app_not_set" -> {
                         val apps = outcome.response.getAsJsonArray("installed_music_apps")

@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">Jarvis</string>
     <string name="accessibility_service_label">Jarvis</string>
-    <string name="accessibility_service_description">Lets Jarvis inspect and interact with screen controls when you ask for phone actions.</string>
+    <string name="accessibility_service_description">Read-only screen context reader (skips passwords and Jarvis UI, never taps or types in other apps).</string>
     <string name="notification_channel_name">Jarvis</string>
     <string name="notification_title">Jarvis</string>
     <string name="notification_listening_text">listening for hey jarvis</string>

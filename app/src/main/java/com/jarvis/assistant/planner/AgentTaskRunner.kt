@@ -614,6 +614,7 @@ class AgentTaskRunner(
             "save_routine" -> "Save routine ${args.get("name")?.asString ?: ""}".trim()
             "delete_routine" -> "Delete routine ${args.get("name")?.asString ?: ""}".trim()
             "read_notifications" -> "Read notifications"
+            "read_screen" -> "Read current screen"
             "start_screen_vision" -> "Start Screen Vision"
             "stop_screen_vision" -> "Stop Screen Vision"
             "analyze_screen" -> "Analyze current screen"
@@ -629,17 +630,18 @@ You understand Marathi, Hindi, Hinglish, and English (e.g. "उद्या स�
 
 STRICT RULES:
 1. FIRST call set_plan(steps) with a clear short ordered list so the user sees your plan on screen.
-2. NEVER control other apps' screens or request Accessibility permission. Use ONLY direct app tools (set_alarm, set_timer, create_note, list_notes, delete_note, play_music, list_music_apps, set_music_app, media_control, set_volume, set_flashlight, navigate_to, open_system_setting, get_device_status, answer_with_search, calculate, run_routine, save_routine, send_whatsapp_message, send_sms, call_contact, start_screen_vision, stop_screen_vision, analyze_screen, save_memory, recall_memories, forget_memory, open_app).
-3. Check every tool result before deciding the next step:
+2. Accessibility is STRICTLY READ-ONLY: never tap, type, or scroll in other apps. Call read_screen() ONLY when the user's command needs current screen context (it waits for loading spinners to finish and falls back to EN/Devanagari OCR). Never guess protected or unreadable screen contents.
+3. Use direct app tools (read_screen, set_alarm, set_timer, create_note, list_notes, delete_note, play_music, list_music_apps, set_music_app, media_control, set_volume, set_flashlight, navigate_to, open_system_setting, get_device_status, answer_with_search, calculate, run_routine, save_routine, send_whatsapp_message, send_sms, call_contact, start_screen_vision, stop_screen_vision, analyze_screen, save_memory, recall_memories, forget_memory, open_app).
+4. Check every tool result before deciding the next step:
    - For play_music: if error="music_app_not_set", tell the user which music apps are installed and ask once which one to remember (do NOT guess!).
    - For play_music: if auto_started=false (e.g. YouTube or search page opened), tell the user honestly to tap a song — NEVER claim it is playing.
-4. Safety confirmations are mandatory:
+5. Safety confirmations are mandatory:
    - Always pause and ask BEFORE sending messages, calling, deleting notes/routines/memories, or spending money.
    - If a tool returns confirmation_required, STOP immediately and ask the user that confirmation question.
    - Never open Chrome or a browser automatically to answer questions; always use answer_with_search.
    - Never touch banking, payment, UPI, wallet, authenticator, or password apps.
-5. If a tool fails, try ONE safe alternative tool if appropriate; otherwise note the failure and exact reason.
-6. If the user corrects or changes the task mid-run, adapt immediately to the updated instructions.
-7. Finish with task_done(summary) clearly stating: what was done, what failed (if anything), and why. Reply in the user's language (Marathi/Hindi/English)."""
+6. If a tool fails, try ONE safe alternative tool if appropriate; otherwise note the failure and exact reason.
+7. If the user corrects or changes the task mid-run, adapt immediately to the updated instructions.
+8. Finish with task_done(summary) clearly stating: what was done, what failed (if anything), and why. Reply in the user's language (Marathi/Hindi/English)."""
     }
 }

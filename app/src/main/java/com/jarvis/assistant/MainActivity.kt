@@ -215,6 +215,9 @@ class MainActivity : ComponentActivity() {
                     onRequestScreenVision = { launchScreenVisionConsent() },
                     onStopScreenVision = { controller.stopScreenVision() },
                     onRequestOverlayPermission = { openOverlayPermissionSettings() },
+                    onOpenAccessibilitySettings = {
+                        runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    },
                     onOpenNotificationSettings = {
                         runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
                     },
@@ -352,6 +355,7 @@ private fun JarvisAppContent(
     onRequestScreenVision: () -> Unit,
     onStopScreenVision: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onAllowUnrestrictedBattery: () -> Unit,
@@ -464,6 +468,7 @@ private fun JarvisAppContent(
                 onTogglePersonaAccents = { controller.setPersonaAccentsEnabled(it) },
                 onToggleGamingMode = { controller.setGamingModeEnabled(it) },
                 onToggleVisionMode = onToggleVisionMode,
+                onOpenAccessibilitySettings = onOpenAccessibilitySettings,
                 onRequestScreenVision = onRequestScreenVision,
                 onStopScreenVision = onStopScreenVision,
                 onRequestOverlayPermission = onRequestOverlayPermission,

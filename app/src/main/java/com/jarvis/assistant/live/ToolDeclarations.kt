@@ -266,6 +266,12 @@ object ToolDeclarations {
                 listOf("name")
             ))
             add(decl(
+                "read_screen",
+                "Reads all visible non-Jarvis windows on the current screen (READ-ONLY — never taps or types). Waits up to 8s until loading spinners disappear and text stabilizes. Skips password/sensitive fields and falls back to on-device English + Devanagari OCR if needed. Call ONLY when the user's command needs current screen context.",
+                props(),
+                emptyList()
+            ))
+            add(decl(
                 "start_screen_vision",
                 "Starts on-demand Screen Vision (prompts Android's MediaProjection permission popup if needed). Use when the user says 'look at my screen' or 'माझी स्क्रीन बघ'.",
                 props(),

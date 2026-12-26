@@ -53,6 +53,7 @@ fun SettingsScreen(
     onTogglePersonaAccents: (Boolean) -> Unit,
     onToggleGamingMode: (Boolean) -> Unit,
     onToggleVisionMode: (Boolean) -> Unit,
+    onOpenAccessibilitySettings: () -> Unit = {},
     onRequestScreenVision: () -> Unit,
     onStopScreenVision: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
@@ -202,6 +203,12 @@ fun SettingsScreen(
                 checked = uiState.visionModeEnabled,
                 onCheckedChange = onToggleVisionMode,
                 testTag = "settings_vision_switch"
+            )
+            SettingsNavRow(
+                label = "screen reading (read-only)",
+                value = if (uiState.accessibilityEnabled) "on" else "turn on",
+                testTag = "settings_accessibility_row",
+                onClick = onOpenAccessibilitySettings
             )
             SettingsNavRow(
                 label = "screen vision",

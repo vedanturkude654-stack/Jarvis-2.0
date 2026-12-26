@@ -30,9 +30,18 @@ object QuickCommandParser {
         val lower = raw.lowercase()
         if (lower.isBlank()) return null
 
+        // Read-only Accessibility screen context reading (English, Hindi, Marathi)
+        if (lower in setOf(
+                "read my screen", "read screen", "what is on my screen", "what's on my screen",
+                "स्क्रीन वाच", "स्क्रीनवर काय आहे", "स्क्रीन पर क्या है", "स्क्रीन पढ़ो"
+            )
+        ) {
+            return ParsedQuickCommand("read_screen", JsonObject(), "reading screen...")
+        }
+
         // Screen Vision start/stop (English, Hindi, Marathi)
         if (lower in setOf(
-                "look at my screen", "see my screen", "watch my screen", "read my screen",
+                "look at my screen", "see my screen", "watch my screen",
                 "माझी स्क्रीन बघ", "स्क्रीन बघ", "मेरी स्क्रीन देखो", "स्क्रीन देखो"
             )
         ) {

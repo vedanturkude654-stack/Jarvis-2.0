@@ -143,6 +143,8 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.vosk.android) { artifact { type = "aar" } }
   implementation(libs.jna) { artifact { type = "aar" } }
+  implementation(libs.mlkit.text.recognition)
+  implementation(libs.mlkit.text.recognition.devanagari)
 
   // Unused template dependencies commented out to keep APK minimal:
   // implementation(platform(libs.firebase.bom))
