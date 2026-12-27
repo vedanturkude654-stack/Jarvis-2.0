@@ -1,10 +1,6 @@
 package com.jarvis.assistant.ui.theme
 
-import android.graphics.RenderEffect
-import android.graphics.RuntimeShader
-import android.graphics.Shader
 import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -14,6 +10,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
@@ -29,18 +27,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.jarvis.assistant.persona.Persona
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.Shadow
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -53,60 +61,113 @@ data class LiquidGlassConfig(
 
 @Immutable
 data class LiquidBackdropColors(
-    val primary: Color,
-    val secondary: Color,
-    val tertiary: Color
+    val blob1: Color,
+    val blob2: Color,
+    val blob3: Color,
+    val blob4: Color
 )
 
 val LocalLiquidGlass = staticCompositionLocalOf { LiquidGlassConfig() }
 
 /**
- * Returns personality-driven animated gradient colors tuned for high readability in both dark and light mode.
+ * Provides the sibling [LayerBackdrop] recorded by [LiquidGlassBackdrop] so every card,
+ * button, chip, input bar, message box, and pill refracts the moving color blobs behind it
+ * using Kyant's AndroidLiquidGlass (`io.github.kyant0:backdrop`) library.
  */
-fun liquidBackdropColorsFor(persona: Persona?, isDark: Boolean, fallbackAccent: Color): LiquidBackdropColors =
+val LocalGlassBackdrop = staticCompositionLocalOf<Backdrop?> { null }
+
+/** Very dark base behind the drifting color blobs so clear glass and rainbow rims stand out sharply. */
+val LiquidDarkBase = Color(0xFF040406)
+
+/**
+ * Personality-driven 4-blob color palettes (Jarvis defaults to red, orange, blue, and crimson).
+ */
+fun liquidBackdropColorsFor(persona: Persona?, isDark: Boolean, fallbackAccent: Color = Color.Unspecified): LiquidBackdropColors =
     when (persona) {
         Persona.MAYA -> if (isDark) {
-            LiquidBackdropColors(Color(0xFFF472B6), Color(0xFFFB7185), Color(0xFFC084FC))
+            LiquidBackdropColors(
+                blob1 = Color(0xFFEC4899), // hot pink
+                blob2 = Color(0xFFFB7185), // coral rose
+                blob3 = Color(0xFFA855F7), // violet
+                blob4 = Color(0xFFBE185D)  // deep magenta
+            )
         } else {
-            LiquidBackdropColors(Color(0xFFF9A8D4), Color(0xFFFECDD3), Color(0xFFE9D5FF))
+            LiquidBackdropColors(
+                blob1 = Color(0xFFF472B6),
+                blob2 = Color(0xFFFDA4AF),
+                blob3 = Color(0xFFC084FC),
+                blob4 = Color(0xFFF9A8D4)
+            )
         }
         Persona.FRIDAY -> if (isDark) {
-            LiquidBackdropColors(Color(0xFF22D3EE), Color(0xFF0EA5E9), Color(0xFF34D399))
+            LiquidBackdropColors(
+                blob1 = Color(0xFF06B6D4), // cyan
+                blob2 = Color(0xFF2563EB), // electric blue
+                blob3 = Color(0xFF14B8A6), // teal
+                blob4 = Color(0xFF4F46E5)  // indigo
+            )
         } else {
-            LiquidBackdropColors(Color(0xFF67E8F9), Color(0xFFBAE6FD), Color(0xFFA7F3D0))
+            LiquidBackdropColors(
+                blob1 = Color(0xFF67E8F9),
+                blob2 = Color(0xFF93C5FD),
+                blob3 = Color(0xFF5EEAD4),
+                blob4 = Color(0xFFA5B4FC)
+            )
         }
         Persona.ULTRON -> if (isDark) {
-            LiquidBackdropColors(Color(0xFFEF4444), Color(0xFFF97316), Color(0xFFB91C1C))
+            LiquidBackdropColors(
+                blob1 = Color(0xFFDC2626), // crimson red
+                blob2 = Color(0xFFF59E0B), // amber
+                blob3 = Color(0xFFEA580C), // burnt orange
+                blob4 = Color(0xFF991B1B)  // deep blood red
+            )
         } else {
-            LiquidBackdropColors(Color(0xFFFCA5A5), Color(0xFFFED7AA), Color(0xFFFECACA))
+            LiquidBackdropColors(
+                blob1 = Color(0xFFF87171),
+                blob2 = Color(0xFFFCD34D),
+                blob3 = Color(0xFFFDBA74),
+                blob4 = Color(0xFFFCA5A5)
+            )
         }
         Persona.VENOM -> if (isDark) {
-            LiquidBackdropColors(Color(0xFFA855F7), Color(0xFF6366F1), Color(0xFF22D3EE))
+            LiquidBackdropColors(
+                blob1 = Color(0xFF9333EA), // violet
+                blob2 = Color(0xFF4338CA), // indigo
+                blob3 = Color(0xFF9F1239), // deep crimson
+                blob4 = Color(0xFF0891B2)  // electric cyan
+            )
         } else {
-            LiquidBackdropColors(Color(0xFFD8B4FE), Color(0xFFC7D2FE), Color(0xFFCFFAFE))
+            LiquidBackdropColors(
+                blob1 = Color(0xFFC084FC),
+                blob2 = Color(0xFFA5B4FC),
+                blob3 = Color(0xFFFDA4AF),
+                blob4 = Color(0xFF67E8F9)
+            )
         }
-        Persona.JARVIS, null -> {
-            val base = if (fallbackAccent != Color.Unspecified && fallbackAccent != Color.White) {
-                fallbackAccent
-            } else if (isDark) {
-                Color(0xFF38BDF8)
-            } else {
-                Color(0xFF7DD3FC)
-            }
-            if (isDark) {
-                LiquidBackdropColors(base, Color(0xFF818CF8), Color(0xFF64748B))
-            } else {
-                LiquidBackdropColors(base, Color(0xFFC4B5FD), Color(0xFFE2E8F0))
-            }
+        Persona.JARVIS, null -> if (isDark) {
+            // Exact requested default palette: red, orange, blue, crimson
+            LiquidBackdropColors(
+                blob1 = Color(0xFFEF4444), // red
+                blob2 = Color(0xFFF97316), // orange
+                blob3 = Color(0xFF2563EB), // blue
+                blob4 = Color(0xFFBE123C)  // crimson
+            )
+        } else {
+            LiquidBackdropColors(
+                blob1 = Color(0xFFFCA5A5),
+                blob2 = Color(0xFFFDBA74),
+                blob3 = Color(0xFF93C5FD),
+                blob4 = Color(0xFFFDA4AF)
+            )
         }
     }
 
 /**
- * Smooth iOS-style spring press feedback for Liquid Glass pills, chips, and buttons.
+ * Smooth iOS-style spring press feedback for clear glass pills, chips, and buttons.
  */
 fun Modifier.liquidPressScale(
     interactionSource: InteractionSource,
-    pressedScale: Float = 0.955f
+    pressedScale: Float = 0.945f
 ): Modifier = composed {
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -124,18 +185,168 @@ fun Modifier.liquidPressScale(
 }
 
 /**
- * Applies a layered iOS-style Liquid Glass surface (frosted translucent fill + soft top specular
- * highlight + thin luminous bevel edge border).
- *
- * Uses API-safe alpha layering so we do NOT stack multiple heavy RenderEffect blurs across cards;
- * the single hardware blur + AGSL refraction pass runs once on [LiquidGlassBackdrop].
+ * Crystal-clear Liquid Glass powered by Kyant's AndroidLiquidGlass (`io.github.kyant0:backdrop`):
+ * - Almost fully transparent (NO grey or white fill — only a soft top specular highlight).
+ * - Very slight blur (`vibrancy()` + `blur(1.5..3.5dp)`).
+ * - Real edge refraction bending the background with chromatic dispersion on Android 13+ (API 33+).
+ * - Thin bright white rim + rainbow edge (pink on the left side, sky blue on the right).
+ * - Large rounded corners + soft drop shadow.
+ * - Falls back cleanly to simple clear translucency with rainbow rim on older versions.
+ */
+fun Modifier.clearLiquidGlass(
+    shape: CornerBasedShape,
+    backdrop: Backdrop? = null,
+    emphasized: Boolean = false,
+    borderWidth: Dp = 1.1.dp,
+    shadowRadius: Dp = 20.dp
+): Modifier = composed {
+    val palette = LocalJarvisPalette.current
+    val glass = LocalLiquidGlass.current
+    val activeBackdrop = backdrop ?: LocalGlassBackdrop.current
+
+    if (!glass.enabled) {
+        return@composed this
+            .clip(shape)
+            .background(
+                if (emphasized) palette.foreground.copy(alpha = if (palette.isDark) 0.12f else 0.08f)
+                else palette.background.copy(alpha = 0.96f),
+                shape
+            )
+            .border(borderWidth, if (emphasized) palette.foreground else palette.hairline, shape)
+    }
+
+    val k = glass.intensity.coerceIn(0.25f, 1.0f)
+
+    // Rainbow chromatic edge: pink on the left, crisp bright white across center/top, sky blue on the right.
+    val rainbowEdgeBrush = Brush.horizontalGradient(
+        0.00f to Color(0xFFFF6EC7).copy(alpha = (if (emphasized) 0.94f else 0.78f) * (0.65f + 0.35f * k)),
+        0.24f to Color.White.copy(alpha = if (emphasized) 0.85f else 0.68f),
+        0.50f to Color.White.copy(alpha = if (emphasized) 0.92f else 0.76f),
+        0.76f to Color.White.copy(alpha = if (emphasized) 0.85f else 0.68f),
+        1.00f to Color(0xFF38BDF8).copy(alpha = (if (emphasized) 0.96f else 0.82f) * (0.65f + 0.35f * k))
+    )
+
+    // Thin bright white rim (stronger along the top edge to simulate glass thickness catching light).
+    val whiteRimBrush = Brush.verticalGradient(
+        0.00f to Color.White.copy(alpha = if (emphasized) 0.82f else 0.64f),
+        0.35f to Color.White.copy(alpha = 0.16f),
+        0.85f to Color.White.copy(alpha = 0.10f),
+        1.00f to Color.White.copy(alpha = 0.32f)
+    )
+
+    val topHighlightAlpha = if (palette.isDark) {
+        (if (emphasized) 0.11f else 0.07f) * (0.6f + 0.4f * k)
+    } else {
+        if (emphasized) 0.22f else 0.14f
+    }
+
+    val shadowColor = Color.Black.copy(alpha = if (palette.isDark) 0.50f else 0.18f)
+
+    val baseModifier = if (activeBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val blurDp = (1.5f + 2.0f * k).dp
+        val refractionHeightDp = (if (emphasized) 16f else 12f).dp
+        val refractionAmountDp = (if (emphasized) 26f else 20f).dp
+        this.drawBackdrop(
+            backdrop = activeBackdrop,
+            shape = { shape },
+            effects = {
+                vibrancy()
+                blur(blurDp.toPx())
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    lens(
+                        refractionHeight = refractionHeightDp.toPx(),
+                        refractionAmount = refractionAmountDp.toPx(),
+                        depthEffect = true,
+                        chromaticAberration = true
+                    )
+                }
+            },
+            highlight = {
+                Highlight(
+                    width = if (emphasized) 1.0.dp else 0.75.dp,
+                    blurRadius = 0.6.dp,
+                    alpha = if (emphasized) 0.92f else 0.78f
+                )
+            },
+            shadow = {
+                Shadow(
+                    radius = shadowRadius,
+                    offset = DpOffset(0.dp, 6.dp),
+                    color = shadowColor
+                )
+            },
+            // Intentionally NO grey or white fill — only a soft top highlight gradient.
+            onDrawSurface = {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.White.copy(alpha = topHighlightAlpha), Color.Transparent),
+                        startY = 0f,
+                        endY = size.height * 0.34f
+                    )
+                )
+            }
+        )
+    } else {
+        // Older Android (< 12) or screens without a LayerBackdrop yet: clear translucency + soft shadow.
+        this
+            .shadow(
+                elevation = if (emphasized) 12.dp else 8.dp,
+                shape = shape,
+                ambientColor = shadowColor,
+                spotColor = shadowColor,
+                clip = false
+            )
+            .clip(shape)
+            .background(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = topHighlightAlpha),
+                        Color.Transparent
+                    )
+                ),
+                shape = shape
+            )
+    }
+
+    baseModifier
+        .drawWithContent {
+            drawContent()
+            // Subtle inner top specular reflection strip without clouding the glass center.
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = topHighlightAlpha * 0.9f), Color.Transparent),
+                    startY = 0f,
+                    endY = size.height * 0.24f
+                )
+            )
+        }
+        .border(borderWidth, rainbowEdgeBrush, shape)
+        .border(0.5.dp, whiteRimBrush, shape)
+}
+
+/**
+ * Backward-compatible helper used by existing Home cards (TaskProgressCard, GroundedAnswerPanel)
+ * and un-redesigned screens (SettingsScreen, MonochromeControls).
+ * Automatically upgrades to Kyant's real clear glass + refraction whenever [LocalGlassBackdrop] is provided.
  */
 fun Modifier.liquidGlassSurface(
     shape: Shape,
     accent: Color = Color.Unspecified,
     emphasized: Boolean = false,
-    borderWidth: Dp = 0.9.dp
+    borderWidth: Dp = 1.dp
 ): Modifier = composed {
+    val activeBackdrop = LocalGlassBackdrop.current
+    if (activeBackdrop != null) {
+        val cornerShape = (shape as? CornerBasedShape) ?: RoundedCornerShape(24.dp)
+        return@composed this.clearLiquidGlass(
+            shape = cornerShape,
+            backdrop = activeBackdrop,
+            emphasized = emphasized,
+            borderWidth = borderWidth,
+            shadowRadius = if (emphasized) 22.dp else 16.dp
+        )
+    }
+
     val palette = LocalJarvisPalette.current
     val glass = LocalLiquidGlass.current
     if (!glass.enabled) {
@@ -150,99 +361,51 @@ fun Modifier.liquidGlassSurface(
     }
 
     val k = glass.intensity.coerceIn(0.25f, 1.0f)
-    val tintColor = when {
-        accent != Color.Unspecified && accent != Color.White -> accent
-        palette.isDark -> Color(0xFF93C5FD)
-        else -> Color(0xFF334155)
-    }
-
-    // Semi-transparent frosted fallback for < API 31 is slightly denser for readability.
-    val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val fallbackBoost = if (supportsBlur) 1.0f else 1.25f
-
-    val fillBrush = if (palette.isDark) {
-        val topAlpha = ((if (emphasized) 0.22f else 0.13f) * k + 0.05f) * fallbackBoost
-        val midAlpha = ((if (emphasized) 0.12f else 0.06f) * k + 0.03f) * fallbackBoost
-        val botAlpha = ((if (emphasized) 0.16f else 0.09f) * k + 0.03f) * fallbackBoost
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = topAlpha.coerceAtMost(0.45f)),
-                tintColor.copy(alpha = midAlpha.coerceAtMost(0.26f)),
-                Color(0xFF0B0E14).copy(alpha = (0.34f + 0.12f * (1f - k)).coerceAtMost(0.65f)),
-                Color.White.copy(alpha = (botAlpha * 0.45f).coerceAtMost(0.20f))
-            )
-        )
-    } else {
-        val topAlpha = (if (emphasized) 0.92f else 0.80f)
-        val midAlpha = (if (emphasized) 0.78f else 0.66f) * (0.72f + 0.28f * k)
-        val botAlpha = (if (emphasized) 0.82f else 0.70f)
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = topAlpha),
-                androidx.compose.ui.graphics.lerp(Color.White, tintColor, (0.06f * k).coerceAtMost(0.12f)).copy(alpha = midAlpha),
-                Color.White.copy(alpha = botAlpha)
-            )
-        )
-    }
-
-    val strokeBrush = if (palette.isDark) {
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = ((if (emphasized) 0.68f else 0.44f) * k + 0.12f).coerceAtMost(0.88f)),
-                tintColor.copy(alpha = (0.28f * k + 0.08f).coerceAtMost(0.50f)),
-                Color.White.copy(alpha = (0.14f * k + 0.04f).coerceAtMost(0.26f)),
-                Color.White.copy(alpha = (0.34f * k + 0.08f).coerceAtMost(0.54f))
-            )
-        )
-    } else {
-        Brush.linearGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.96f),
-                tintColor.copy(alpha = (0.24f * k).coerceAtMost(0.38f)),
-                Color.Black.copy(alpha = (0.10f * k).coerceAtMost(0.16f)),
-                Color.White.copy(alpha = 0.74f)
-            )
-        )
-    }
-
-    val sheenAlpha = if (palette.isDark) (0.14f * k + 0.04f) else 0.42f
-
+    val rainbowEdge = Brush.horizontalGradient(
+        0.00f to Color(0xFFFF6EC7).copy(alpha = (0.68f * k + 0.12f).coerceAtMost(0.88f)),
+        0.50f to Color.White.copy(alpha = (0.52f * k + 0.14f).coerceAtMost(0.75f)),
+        1.00f to Color(0xFF38BDF8).copy(alpha = (0.72f * k + 0.12f).coerceAtMost(0.90f))
+    )
     this
         .clip(shape)
-        .background(fillBrush, shape)
-        .drawWithContent {
-            drawContent()
-            // Subtle iOS-style top specular inner highlight along the top edge.
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = sheenAlpha), Color.Transparent),
-                    startY = 0f,
-                    endY = size.height * 0.36f
+        .background(
+            Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (palette.isDark) 0.07f * k else 0.16f),
+                    Color.Transparent
                 )
-            )
-        }
-        .border(borderWidth, strokeBrush, shape)
+            ),
+            shape
+        )
+        .border(borderWidth, rainbowEdge, shape)
 }
 
 /**
- * Single lifecycle-aware drifting gradient backdrop with API-tiered real optics:
- * - Android 13+ (API 33+): Hardware blur + AGSL RuntimeShader liquid lens refraction.
- * - Android 12 (API 31–32): Hardware RenderEffect blur only.
- * - Older (< API 31): Clean layered translucent gradient fallback.
- *
- * Automatically pauses gradient animation whenever the app lifecycle leaves RESUMED.
+ * Very dark base with 4 large, soft, slowly moving color blobs (Jarvis: red, orange, blue, crimson).
+ * Changes colors per active personality and pauses animation automatically when the app is not visible.
+ * Pass [layerBackdrop] on the Home screen so Kyant's Backdrop library records this as a sibling layer
+ * (never wrapping glass children inside the same `layerBackdrop` to avoid circular RenderThread crashes).
  */
 @Composable
 fun LiquidGlassBackdrop(
     baseBackground: Color,
     accentColor: Color,
     persona: Persona? = null,
+    layerBackdrop: LayerBackdrop? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalJarvisPalette.current
     val glass = LocalLiquidGlass.current
+    val resolvedBase = if (palette.isDark) LiquidDarkBase else baseBackground
+
+    val backdropModifier = if (layerBackdrop != null) {
+        modifier.fillMaxSize().layerBackdrop(layerBackdrop)
+    } else {
+        modifier.fillMaxSize()
+    }
+
     if (!glass.enabled) {
-        Canvas(modifier = modifier.fillMaxSize()) {
+        Canvas(modifier = backdropModifier) {
             drawRect(color = baseBackground)
         }
         return
@@ -266,12 +429,11 @@ fun LiquidGlassBackdrop(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Frame-driven phase that freezes cleanly (zero CPU/GPU work) while app is paused or hidden.
-    var phase by remember { mutableFloatStateOf(0.4f) }
+    var phase by remember { mutableFloatStateOf(0.35f) }
     LaunchedEffect(isVisible) {
         if (!isVisible) return@LaunchedEffect
         var lastNanos = 0L
-        val radPerSec = ((2.0 * PI) / 18.0).toFloat()
+        val radPerSec = ((2.0 * PI) / 22.0).toFloat()
         while (true) {
             withFrameNanos { now ->
                 if (lastNanos != 0L) {
@@ -287,133 +449,84 @@ fun LiquidGlassBackdrop(
         liquidBackdropColorsFor(persona, palette.isDark, accentColor)
     }
 
-    val opticsModifier = remember(k, isVisible) {
-        buildBackdropOpticsModifier(intensity = k)
-    }
-
-    Canvas(
-        modifier = modifier
-            .fillMaxSize()
-            .then(opticsModifier)
-    ) {
-        drawRect(color = baseBackground)
+    Canvas(modifier = backdropModifier) {
+        drawRect(color = resolvedBase)
         val w = size.width
         val h = size.height
-        val baseRadius = maxOf(w, h) * 0.50f
+        val baseRadius = maxOf(w, h) * 0.46f
 
         val c1 = Offset(
-            x = w * (0.26f + 0.16f * cos(phase)),
-            y = h * (0.22f + 0.09f * sin(phase))
+            x = w * (0.20f + 0.16f * cos(phase)),
+            y = h * (0.18f + 0.10f * sin(phase))
         )
         val c2 = Offset(
-            x = w * (0.78f + 0.13f * sin(phase + 1.5f)),
-            y = h * (0.74f + 0.09f * cos(phase + 1.2f))
+            x = w * (0.82f + 0.14f * sin(phase + 1.4f)),
+            y = h * (0.26f + 0.12f * cos(phase + 0.9f))
         )
         val c3 = Offset(
-            x = w * (0.50f + 0.18f * cos(phase + 2.9f)),
-            y = h * (0.48f + 0.12f * sin(phase + 2.3f))
+            x = w * (0.24f + 0.15f * sin(phase + 2.6f)),
+            y = h * (0.78f + 0.10f * cos(phase + 2.1f))
+        )
+        val c4 = Offset(
+            x = w * (0.78f + 0.14f * cos(phase + 3.8f)),
+            y = h * (0.74f + 0.11f * sin(phase + 3.3f))
         )
 
-        val alphaPrimary = (if (palette.isDark) 0.28f else 0.34f) * k
-        val alphaSecondary = (if (palette.isDark) 0.22f else 0.28f) * k
-        val alphaTertiary = (if (palette.isDark) 0.16f else 0.22f) * k
+        val alphaMain = (if (palette.isDark) 0.56f else 0.46f) * (0.65f + 0.35f * k)
+        val alphaMid = (if (palette.isDark) 0.48f else 0.40f) * (0.65f + 0.35f * k)
 
+        // Draw 4 lush, ultra-soft radial colour blobs so they shimmer directly behind the clear glass edges.
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(colors.primary.copy(alpha = alphaPrimary), Color.Transparent),
+                colorStops = arrayOf(
+                    0.0f to colors.blob1.copy(alpha = alphaMain),
+                    0.45f to colors.blob1.copy(alpha = alphaMain * 0.52f),
+                    1.0f to Color.Transparent
+                ),
                 center = c1,
-                radius = baseRadius
+                radius = baseRadius * 0.96f
             ),
-            radius = baseRadius,
+            radius = baseRadius * 0.96f,
             center = c1
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(colors.secondary.copy(alpha = alphaSecondary), Color.Transparent),
+                colorStops = arrayOf(
+                    0.0f to colors.blob2.copy(alpha = alphaMid),
+                    0.45f to colors.blob2.copy(alpha = alphaMid * 0.50f),
+                    1.0f to Color.Transparent
+                ),
                 center = c2,
-                radius = baseRadius * 0.94f
+                radius = baseRadius * 0.88f
             ),
-            radius = baseRadius * 0.94f,
+            radius = baseRadius * 0.88f,
             center = c2
         )
         drawCircle(
             brush = Brush.radialGradient(
-                colors = listOf(colors.tertiary.copy(alpha = alphaTertiary), Color.Transparent),
+                colorStops = arrayOf(
+                    0.0f to colors.blob3.copy(alpha = alphaMain),
+                    0.45f to colors.blob3.copy(alpha = alphaMain * 0.52f),
+                    1.0f to Color.Transparent
+                ),
                 center = c3,
-                radius = baseRadius * 0.84f
+                radius = baseRadius * 1.02f
             ),
-            radius = baseRadius * 0.84f,
+            radius = baseRadius * 1.02f,
             center = c3
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colorStops = arrayOf(
+                    0.0f to colors.blob4.copy(alpha = alphaMid),
+                    0.45f to colors.blob4.copy(alpha = alphaMid * 0.50f),
+                    1.0f to Color.Transparent
+                ),
+                center = c4,
+                radius = baseRadius * 0.92f
+            ),
+            radius = baseRadius * 0.92f,
+            center = c4
         )
     }
 }
-
-private fun buildBackdropOpticsModifier(intensity: Float): Modifier {
-    val blurPx = (24f + 36f * intensity).coerceIn(18f, 64f)
-    return when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
-            Modifier.graphicsLayer {
-                if (size.width > 1f && size.height > 1f) {
-                    renderEffect = createApi33RefractionAndBlurEffect(
-                        width = size.width,
-                        height = size.height,
-                        blurPx = blurPx,
-                        refractionStrength = 6f + 10f * intensity
-                    ).asComposeRenderEffect()
-                }
-            }
-        }
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            Modifier.graphicsLayer {
-                renderEffect = createApi31BlurEffect(blurPx).asComposeRenderEffect()
-            }
-        }
-        else -> Modifier
-    }
-}
-
-@RequiresApi(Build.VERSION_CODES.S)
-private fun createApi31BlurEffect(blurPx: Float): RenderEffect =
-    RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
-
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun createApi33RefractionAndBlurEffect(
-    width: Float,
-    height: Float,
-    blurPx: Float,
-    refractionStrength: Float
-): RenderEffect {
-    val blur = RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP)
-    return runCatching {
-        val shader = RuntimeShader(AGSL_LIQUID_LENS_SHADER).apply {
-            setFloatUniform("uSize", width, height)
-            setFloatUniform("uStrength", refractionStrength)
-        }
-        val refract = RenderEffect.createRuntimeShaderEffect(shader, "content")
-        RenderEffect.createChainEffect(refract, blur)
-    }.getOrDefault(blur)
-}
-
-/**
- * Lightweight AGSL liquid lens refraction shader (Android 13+ / API 33+):
- * gently bends ambient light through soft specular waves with subtle RGB dispersion near edges.
- */
-private const val AGSL_LIQUID_LENS_SHADER = """
-    uniform shader content;
-    uniform float2 uSize;
-    uniform float uStrength;
-
-    half4 main(float2 coord) {
-        float2 uv = coord / max(uSize, float2(1.0));
-        float2 centered = uv - 0.5;
-        float dist = length(centered);
-        float wave = sin(uv.x * 6.28318 + uv.y * 4.71238) * 0.5 +
-                     cos(uv.y * 6.28318 - uv.x * 3.14159) * 0.5;
-        float2 offset = normalize(centered + 0.0001) * (dist * dist) * uStrength * (0.65 + 0.35 * wave);
-        half r = content.eval(coord + offset * 1.15).r;
-        half g = content.eval(coord + offset).g;
-        half b = content.eval(coord + offset * 0.85).b;
-        half a = content.eval(coord).a;
-        return half4(r, g, b, a);
-    }
-"""
