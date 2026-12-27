@@ -160,9 +160,9 @@ fun ApiKeyEditorScreen(
                             testing = true
                             testStatus = "testing"
                             scope.launch {
-                                val ok = GeminiLiveClient.testConnection(candidate, selectedVoice)
+                                val result = GeminiLiveClient.testConnectionDetailed(candidate, selectedVoice)
                                 testing = false
-                                testStatus = if (ok) "ok" else "failed"
+                                testStatus = result.message
                             }
                         }
                     )

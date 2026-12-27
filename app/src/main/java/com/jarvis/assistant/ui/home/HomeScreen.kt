@@ -40,6 +40,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -63,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.R
+import com.jarvis.assistant.persona.PersonalityConfig
 import com.jarvis.assistant.routines.JarvisRoutine
 import com.jarvis.assistant.service.JarvisUiState
 import com.jarvis.assistant.service.WakeServiceStatus
@@ -70,11 +73,14 @@ import com.jarvis.assistant.ui.orb.JarvisOrb
 import com.jarvis.assistant.ui.orb.OrbConfig
 import com.jarvis.assistant.ui.orb.OrbState
 import com.jarvis.assistant.ui.theme.JarvisStatusStyle
+import com.jarvis.assistant.ui.theme.LiquidGlassBackdrop
+import com.jarvis.assistant.ui.theme.LocalJarvisHaptics
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
+import com.jarvis.assistant.ui.theme.liquidGlassSurface
 
 /**
- * Non-overlapping vertical Home layout:
- * 1. Top bar: compact wake status pill, active persona name, settings link
+ * Non-overlapping vertical Home layout with Liquid Glass surfaces and tactile haptic feedback:
+ * 1. Top bar: compact frosted wake status pill, active persona name, settings pill
  * 2. Flexible orb stage: orb scales dynamically with available height (never overlaps dock or keyboard)
  * 3. Bottom dock: TaskProgressCard / GroundedAnswerPanel / Debug strip + routine chips + command bar + Talk/Stop
  */
@@ -105,149 +111,180 @@ fun HomeScreen(
     onDismissVisionResult: () -> Unit = {}
 ) {
     val palette = LocalJarvisPalette.current
+    val haptics = LocalJarvisHaptics.current
     val onePx = with(LocalDensity.current) { 1.toDp() }
     val settingsCd = stringResource(R.string.cd_settings_link)
     val bgColor = if (uiState.darkTheme) orbConfig.resolvedBackground() else palette.background
+    val accentColor = if (uiState.personaAccentsEnabled) {
+        Color(PersonalityConfig.specFor(uiState.activePersona).primaryColorHex)
+    } else {
+        Color.Unspecified
+    }
     val isSessionActive = uiState.orbState != OrbState.STANDBY
     var commandText by remember { mutableStateOf("") }
     var commandExpanded by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(bgColor)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .imePadding(),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        // 1. Top header bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 600.dp)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val wakeLabel = when {
-                !uiState.wakeWordEnabled -> "off"
-                uiState.wakeServiceStatus == WakeServiceStatus.RUNNING -> "listening"
-                uiState.wakeServiceStatus == WakeServiceStatus.STARTING -> "starting"
-                uiState.wakeServiceStatus == WakeServiceStatus.PAUSED -> "paused"
-                uiState.wakeServiceStatus == WakeServiceStatus.ERROR -> "error"
-                else -> "ready"
-            }
-            val dotAlpha = when {
-                !uiState.wakeWordEnabled -> 0.25f
-                uiState.wakeServiceStatus == WakeServiceStatus.RUNNING -> 1f
-                uiState.wakeServiceStatus == WakeServiceStatus.ERROR -> 0.9f
-                else -> 0.55f
-            }
+    // Tactile error buzz when a transient network/API error appears.
+    LaunchedEffect(uiState.transientError) {
+        if (!uiState.transientError.isNullOrBlank()) haptics.error()
+    }
 
+    Box(modifier = Modifier.fillMaxSize()) {
+        LiquidGlassBackdrop(
+            baseBackground = bgColor,
+            accentColor = accentColor
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .imePadding(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // 1. Top header bar
             Row(
                 modifier = Modifier
-                    .heightIn(min = 40.dp)
-                    .testTag("wake_status_pill")
-                    .clip(RoundedCornerShape(20.dp))
-                    .border(onePx, palette.hairline, RoundedCornerShape(20.dp))
-                    .clickable { onToggleWakeWord(!uiState.wakeWordEnabled) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    .fillMaxWidth()
+                    .widthIn(max = 600.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
+                val wakeLabel = when {
+                    !uiState.wakeWordEnabled -> "off"
+                    uiState.wakeServiceStatus == WakeServiceStatus.RUNNING -> "listening"
+                    uiState.wakeServiceStatus == WakeServiceStatus.STARTING -> "starting"
+                    uiState.wakeServiceStatus == WakeServiceStatus.PAUSED -> "paused"
+                    uiState.wakeServiceStatus == WakeServiceStatus.ERROR -> "error"
+                    else -> "ready"
+                }
+                val dotAlpha = when {
+                    !uiState.wakeWordEnabled -> 0.25f
+                    uiState.wakeServiceStatus == WakeServiceStatus.RUNNING -> 1f
+                    uiState.wakeServiceStatus == WakeServiceStatus.ERROR -> 0.9f
+                    else -> 0.55f
+                }
+
+                Row(
                     modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(palette.foreground.copy(alpha = dotAlpha))
-                )
-                Text(
-                    text = wakeLabel,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    letterSpacing = 1.4.sp,
-                    maxLines = 1,
-                    color = if (uiState.wakeWordEnabled) palette.foreground else palette.secondary
-                )
-            }
-
-            Text(
-                text = uiState.activePersonaDisplayName.lowercase(),
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                letterSpacing = 2.2.sp,
-                color = palette.secondary,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 8.dp)
-            )
-
-            Box(
-                modifier = Modifier
-                    .heightIn(min = 40.dp)
-                    .testTag("settings_link")
-                    .semantics { contentDescription = settingsCd }
-                    .clickable(onClick = onOpenSettings)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = stringResource(R.string.settings_link),
-                    style = JarvisStatusStyle,
-                    maxLines = 1,
-                    color = palette.secondary
-                )
-            }
-        }
-
-        // 2. Flexible centered orb stage (auto-scales smoothly for small screens & keyboard)
-        BoxWithConstraints(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .widthIn(max = 520.dp)
-                .padding(horizontal = 24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            val orbSize = min(maxWidth * 0.72f, (maxHeight - 96.dp).coerceAtLeast(110.dp))
-                .coerceIn(110.dp, 320.dp)
-            val showTranscript = maxHeight > 220.dp
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                JarvisOrb(
-                    state = uiState.orbState,
-                    audioLevel = uiState.audioLevel,
-                    dotColor = palette.foreground,
-                    persona = uiState.activePersona,
-                    personaDisplayName = uiState.activePersonaDisplayName,
-                    switchTriggerToken = uiState.personalitySwitchToken,
-                    accentModeEnabled = uiState.personaAccentsEnabled,
-                    pulseEnabled = uiState.pulseEnabled,
-                    orbConfig = orbConfig,
-                    contentDescriptionText = stringResource(R.string.cd_jarvis_orb),
-                    onClick = onOrbClick,
-                    modifier = Modifier.size(orbSize)
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                if (orbConfig.showStatusText || uiState.transientError != null || !uiState.hasApiKey) {
+                        .heightIn(min = 40.dp)
+                        .testTag("wake_status_pill")
+                        .liquidGlassSurface(
+                            shape = RoundedCornerShape(20.dp),
+                            accent = accentColor,
+                            emphasized = uiState.wakeWordEnabled && uiState.wakeServiceStatus == WakeServiceStatus.RUNNING
+                        )
+                        .clickable {
+                            haptics.toggle(!uiState.wakeWordEnabled)
+                            onToggleWakeWord(!uiState.wakeWordEnabled)
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
                     Box(
                         modifier = Modifier
-                            .heightIn(min = 38.dp)
-                            .testTag("status_line")
-                            .combinedClickable(
-                                onClick = {},
-                                onLongClick = onToggleDebug
-                            )
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(palette.foreground.copy(alpha = dotAlpha))
+                    )
+                    Text(
+                        text = wakeLabel,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        letterSpacing = 1.4.sp,
+                        maxLines = 1,
+                        color = if (uiState.wakeWordEnabled) palette.foreground else palette.secondary
+                    )
+                }
+
+                Text(
+                    text = uiState.activePersonaDisplayName.lowercase(),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    letterSpacing = 2.2.sp,
+                    color = palette.secondary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp)
+                )
+
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 40.dp)
+                        .testTag("settings_link")
+                        .semantics { contentDescription = settingsCd }
+                        .liquidGlassSurface(shape = RoundedCornerShape(20.dp), accent = accentColor)
+                        .clickable {
+                            haptics.tap()
+                            onOpenSettings()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_link),
+                        style = JarvisStatusStyle,
+                        maxLines = 1,
+                        color = palette.foreground
+                    )
+                }
+            }
+
+            // 2. Flexible centered orb stage (auto-scales smoothly for small screens & keyboard)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val orbSize = min(maxWidth * 0.72f, (maxHeight - 96.dp).coerceAtLeast(110.dp))
+                    .coerceIn(110.dp, 320.dp)
+                val showTranscript = maxHeight > 220.dp
+
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    JarvisOrb(
+                        state = uiState.orbState,
+                        audioLevel = uiState.audioLevel,
+                        dotColor = palette.foreground,
+                        persona = uiState.activePersona,
+                        personaDisplayName = uiState.activePersonaDisplayName,
+                        switchTriggerToken = uiState.personalitySwitchToken,
+                        accentModeEnabled = uiState.personaAccentsEnabled,
+                        pulseEnabled = uiState.pulseEnabled,
+                        orbConfig = orbConfig,
+                        contentDescriptionText = stringResource(R.string.cd_jarvis_orb),
+                        onClick = {
+                            haptics.confirm()
+                            onOrbClick()
+                        },
+                        modifier = Modifier.size(orbSize)
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    if (orbConfig.showStatusText || uiState.transientError != null || !uiState.hasApiKey) {
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .testTag("status_line")
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = {
+                                        haptics.longPress()
+                                        onToggleDebug()
+                                    }
+                                )
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = uiState.statusText,
@@ -466,8 +503,11 @@ fun HomeScreen(
                                 .fillMaxWidth()
                                 .heightIn(max = 220.dp)
                                 .testTag("vision_result_card")
-                                .border(onePx, palette.foreground.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-                                .background(palette.background.copy(alpha = 0.96f), RoundedCornerShape(14.dp))
+                                .liquidGlassSurface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    accent = accentColor,
+                                    emphasized = true
+                                )
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -486,7 +526,10 @@ fun HomeScreen(
                                     style = JarvisStatusStyle,
                                     color = palette.secondary,
                                     modifier = Modifier
-                                        .clickable(onClick = onDismissVisionResult)
+                                        .clickable {
+                                            haptics.tap()
+                                            onDismissVisionResult()
+                                        }
                                         .padding(horizontal = 6.dp, vertical = 4.dp)
                                 )
                             }
@@ -533,18 +576,21 @@ fun HomeScreen(
                     HomeChip(
                         label = "camera",
                         emphasized = false,
+                        accentColor = accentColor,
                         testTag = "home_vision_camera",
                         onClick = onTakePhoto
                     )
                     HomeChip(
                         label = "gallery",
                         emphasized = false,
+                        accentColor = accentColor,
                         testTag = "home_vision_gallery",
                         onClick = onPickImage
                     )
                     HomeChip(
                         label = if (uiState.screenVisionActive) "stop looking" else "screen",
                         emphasized = uiState.screenVisionActive,
+                        accentColor = accentColor,
                         testTag = "home_vision_screen",
                         onClick = onToggleScreenVision
                     )
@@ -552,6 +598,7 @@ fun HomeScreen(
                         HomeChip(
                             label = routine.name.lowercase(),
                             emphasized = false,
+                            accentColor = accentColor,
                             testTag = "home_routine_${routine.id}",
                             onClick = { onRunRoutine(routine) }
                         )
@@ -569,10 +616,12 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .border(onePx, palette.foreground.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
-                            .background(palette.background.copy(alpha = 0.96f))
+                            .heightIn(min = 50.dp)
+                            .liquidGlassSurface(
+                                shape = RoundedCornerShape(25.dp),
+                                accent = accentColor,
+                                emphasized = true
+                            )
                             .padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -608,6 +657,7 @@ fun HomeScreen(
                                     onSend = {
                                         val q = commandText.trim()
                                         if (q.isNotEmpty()) {
+                                            haptics.confirm()
                                             commandText = ""
                                             if (!taskRunning) commandExpanded = false
                                             onSubmitCommand(q)
@@ -627,6 +677,7 @@ fun HomeScreen(
                                 .clickable {
                                     val q = commandText.trim()
                                     if (q.isNotEmpty()) {
+                                        haptics.confirm()
                                         commandText = ""
                                         if (!taskRunning) commandExpanded = false
                                         onSubmitCommand(q)
@@ -654,11 +705,16 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 50.dp)
                             .testTag("toggle_command_input")
-                            .clip(RoundedCornerShape(24.dp))
-                            .border(onePx, palette.hairline, RoundedCornerShape(24.dp))
-                            .clickable { commandExpanded = !commandExpanded }
+                            .liquidGlassSurface(
+                                shape = RoundedCornerShape(25.dp),
+                                accent = accentColor
+                            )
+                            .clickable {
+                                haptics.tap()
+                                commandExpanded = !commandExpanded
+                            }
                             .padding(horizontal = 18.dp, vertical = 12.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
@@ -669,23 +725,34 @@ fun HomeScreen(
                             fontSize = 13.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            color = palette.secondary
+                            color = palette.foreground.copy(alpha = 0.78f)
                         )
                     }
 
                     Box(
                         modifier = Modifier
-                            .width(116.dp)
-                            .heightIn(min = 48.dp)
+                            .width(120.dp)
+                            .heightIn(min = 50.dp)
                             .testTag("talk_button")
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(if (isSessionActive) palette.background else palette.foreground)
-                            .border(
-                                width = onePx,
-                                color = palette.foreground,
-                                shape = RoundedCornerShape(24.dp)
+                            .then(
+                                if (isSessionActive) {
+                                    Modifier.liquidGlassSurface(
+                                        shape = RoundedCornerShape(25.dp),
+                                        accent = accentColor,
+                                        emphasized = true,
+                                        borderWidth = 1.2.dp
+                                    )
+                                } else {
+                                    Modifier
+                                        .clip(RoundedCornerShape(25.dp))
+                                        .background(palette.foreground)
+                                        .border(onePx, palette.foreground, RoundedCornerShape(25.dp))
+                                }
                             )
-                            .clickable(onClick = onOrbClick),
+                            .clickable {
+                                haptics.confirm()
+                                onOrbClick()
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -698,29 +765,32 @@ fun HomeScreen(
             }
         }
     }
+    }
 }
 
 @Composable
 private fun HomeChip(
     label: String,
     emphasized: Boolean,
+    accentColor: Color,
     testTag: String,
     onClick: () -> Unit
 ) {
     val palette = LocalJarvisPalette.current
-    val onePx = with(LocalDensity.current) { 1.toDp() }
+    val haptics = LocalJarvisHaptics.current
     Box(
         modifier = Modifier
             .heightIn(min = 38.dp)
             .testTag(testTag)
-            .clip(RoundedCornerShape(19.dp))
-            .border(
-                onePx,
-                if (emphasized) palette.foreground else palette.hairline,
-                RoundedCornerShape(19.dp)
+            .liquidGlassSurface(
+                shape = RoundedCornerShape(19.dp),
+                accent = accentColor,
+                emphasized = emphasized
             )
-            .background(if (emphasized) palette.foreground else palette.background.copy(alpha = 0.72f))
-            .clickable(onClick = onClick)
+            .clickable {
+                haptics.tap()
+                onClick()
+            }
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -730,7 +800,7 @@ private fun HomeChip(
             fontSize = 10.sp,
             letterSpacing = 1.4.sp,
             maxLines = 1,
-            color = if (emphasized) palette.background else palette.foreground
+            color = palette.foreground
         )
     }
 }

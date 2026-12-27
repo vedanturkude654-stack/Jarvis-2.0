@@ -351,7 +351,12 @@ class LiveVoiceSession(
 
                 override fun onError(message: String) {
                     if (!active.get() || stopRequested) return
-                    if (reconnectCount.get() < MAX_RECONNECTS) {
+                    val lower = message.lowercase()
+                    val isPermanent = lower.contains("invalid") || lower.contains("quota") ||
+                        lower.contains("model not found") || lower.contains("http 401") ||
+                        lower.contains("http 403") || lower.contains("http 404") ||
+                        lower.contains("http 429")
+                    if (!isPermanent && reconnectCount.get() < MAX_RECONNECTS) {
                         attemptQuietReconnect()
                     } else {
                         onTransientError(message)

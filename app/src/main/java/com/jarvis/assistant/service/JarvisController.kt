@@ -89,6 +89,9 @@ data class JarvisUiState(
     val notificationReaderEnabled: Boolean = false,
     val openSearchInChrome: Boolean = false,
     val crowdModeEnabled: Boolean = true,
+    val liquidGlassEnabled: Boolean = true,
+    val liquidGlassIntensity: Float = JarvisPreferences.DEFAULT_GLASS_INTENSITY,
+    val hapticFeedbackEnabled: Boolean = true,
     val batteryUnrestricted: Boolean = false,
     val pulseEnabled: Boolean = true,
     val debugVisible: Boolean = false,
@@ -316,6 +319,9 @@ class JarvisController private constructor(context: Context) {
             notificationReaderEnabled = preferences.notificationReaderEnabled.value,
             openSearchInChrome = preferences.openSearchInChrome.value,
             crowdModeEnabled = preferences.crowdModeEnabled.value,
+            liquidGlassEnabled = preferences.liquidGlassEnabled.value,
+            liquidGlassIntensity = preferences.liquidGlassIntensity.value,
+            hapticFeedbackEnabled = preferences.hapticFeedbackEnabled.value,
             batteryUnrestricted = isBatteryOptimizationIgnored(),
             memoryCount = memoryStore.memories.value.size,
             memoryLearningEnabled = memoryStore.learningEnabled.value,
@@ -379,6 +385,9 @@ class JarvisController private constructor(context: Context) {
                 notificationReaderEnabled = preferences.notificationReaderEnabled.value,
                 openSearchInChrome = preferences.openSearchInChrome.value,
                 crowdModeEnabled = preferences.crowdModeEnabled.value,
+                liquidGlassEnabled = preferences.liquidGlassEnabled.value,
+                liquidGlassIntensity = preferences.liquidGlassIntensity.value,
+                hapticFeedbackEnabled = preferences.hapticFeedbackEnabled.value,
                 batteryUnrestricted = isBatteryOptimizationIgnored(),
                 memoryCount = memoryStore.memories.value.size,
                 memoryLearningEnabled = memoryStore.learningEnabled.value,
@@ -973,6 +982,22 @@ class JarvisController private constructor(context: Context) {
     fun setDarkTheme(dark: Boolean) {
         preferences.setDarkTheme(dark)
         _uiState.update { it.copy(darkTheme = dark) }
+    }
+
+    fun setLiquidGlassEnabled(enabled: Boolean) {
+        preferences.setLiquidGlassEnabled(enabled)
+        _uiState.update { it.copy(liquidGlassEnabled = enabled) }
+    }
+
+    fun setLiquidGlassIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0.25f, 1.0f)
+        preferences.setLiquidGlassIntensity(clamped)
+        _uiState.update { it.copy(liquidGlassIntensity = clamped) }
+    }
+
+    fun setHapticFeedbackEnabled(enabled: Boolean) {
+        preferences.setHapticFeedbackEnabled(enabled)
+        _uiState.update { it.copy(hapticFeedbackEnabled = enabled) }
     }
 
     fun setVoice(voice: VoiceOption) {

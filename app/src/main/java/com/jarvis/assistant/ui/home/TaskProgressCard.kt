@@ -18,11 +18,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -32,7 +32,9 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.planner.StepState
 import com.jarvis.assistant.planner.TaskProgress
 import com.jarvis.assistant.ui.theme.JarvisStatusStyle
+import com.jarvis.assistant.ui.theme.LocalJarvisHaptics
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
+import com.jarvis.assistant.ui.theme.liquidGlassSurface
 
 /** Compact scrollable live step-by-step progress card shown during routines or batch commands. */
 @Composable
@@ -43,21 +45,30 @@ fun TaskProgressCard(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalJarvisPalette.current
-    val onePx = with(LocalDensity.current) { 1.toDp() }
-    val shape = RoundedCornerShape(14.dp)
+    val haptics = LocalJarvisHaptics.current
+    val shape = RoundedCornerShape(18.dp)
     val animatedFraction by animateFloatAsState(
         targetValue = progress.fraction,
         animationSpec = tween(durationMillis = 280),
         label = "task_progress_fill"
     )
 
+    LaunchedEffect(progress.isRunning, progress.cancelled, progress.steps.count { it.state == StepState.FAILED }) {
+        if (!progress.isRunning) {
+            when {
+                progress.cancelled -> haptics.tap()
+                progress.steps.any { it.state == StepState.FAILED } -> haptics.error()
+                else -> haptics.success()
+            }
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
             .testTag("task_progress_card")
-            .border(onePx, palette.hairline, shape)
-            .background(palette.background.copy(alpha = 0.96f), shape)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .liquidGlassSurface(shape = shape, emphasized = progress.isRunning)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
@@ -84,7 +95,7 @@ fun TaskProgressCard(
                     fontWeight = FontWeight.Light,
                     fontSize = 12.sp,
                     color = palette.secondary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -93,7 +104,15 @@ fun TaskProgressCard(
                 modifier = Modifier
                     .heightIn(min = 38.dp)
                     .testTag(if (progress.isRunning) "cancel_task_button" else "dismiss_task_button")
-                    .clickable(onClick = if (progress.isRunning) onCancel else onDismiss)
+                    .clickable {
+                        if (progress.isRunning) {
+                            haptics.confirm()
+                            onCancel()
+                        } else {
+                            haptics.tap()
+                            onDismiss()
+                        }
+                    }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 contentAlignment = Alignment.Center
             ) {

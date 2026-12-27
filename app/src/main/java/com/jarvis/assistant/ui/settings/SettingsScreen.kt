@@ -1,8 +1,10 @@
 package com.jarvis.assistant.ui.settings
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,21 +18,30 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jarvis.assistant.persona.PersonalityConfig
 import com.jarvis.assistant.service.JarvisUiState
 import com.jarvis.assistant.ui.theme.JarvisStatusStyle
+import com.jarvis.assistant.ui.theme.LiquidGlassBackdrop
+import com.jarvis.assistant.ui.theme.LocalJarvisHaptics
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
+import com.jarvis.assistant.ui.theme.LocalLiquidGlass
+import com.jarvis.assistant.ui.theme.liquidGlassSurface
 
-/** Full-screen monochrome settings list with 1px hairlines for all 8 Jarvis feature groups. */
+/** Full-screen Liquid Glass / monochrome settings list for all Jarvis feature groups. */
 @Composable
 fun SettingsScreen(
     uiState: JarvisUiState,
@@ -50,6 +61,9 @@ fun SettingsScreen(
     onOpenVoiceLock: () -> Unit,
     onOpenOrbStudio: () -> Unit,
     onToggleTheme: (Boolean) -> Unit,
+    onToggleLiquidGlass: (Boolean) -> Unit = {},
+    onChangeGlassIntensity: (Float) -> Unit = {},
+    onToggleHapticFeedback: (Boolean) -> Unit = {},
     onTogglePersonaAccents: (Boolean) -> Unit,
     onToggleGamingMode: (Boolean) -> Unit,
     onToggleVisionMode: (Boolean) -> Unit,
@@ -64,38 +78,49 @@ fun SettingsScreen(
     onOpenBatterySettings: () -> Unit
 ) {
     val palette = LocalJarvisPalette.current
+    val glass = LocalLiquidGlass.current
+    val accent = if (uiState.personaAccentsEnabled) {
+        Color(PersonalityConfig.specFor(uiState.activePersona).primaryColorHex)
+    } else {
+        Color.Unspecified
+    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.background)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        LiquidGlassBackdrop(
+            baseBackground = palette.background,
+            accentColor = accent
+        )
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 600.dp)
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            SettingsHeader(title = "settings", onBack = onBack)
-            HairlineDivider()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 600.dp)
+                    .padding(horizontal = if (glass.enabled) 12.dp else 0.dp)
+            ) {
+                SettingsHeader(title = "settings", onBack = onBack)
+                HairlineDivider()
 
-            // 0. New-user setup & complete guide
-            SettingsNavRow(
-                label = "setup & guide",
-                value = "checklist",
-                testTag = "settings_setup_guide_row",
-                onClick = onOpenSetupGuide
-            )
-            HairlineDivider()
+                // 0. New-user setup & complete guide
+                SettingsNavRow(
+                    label = "setup & guide",
+                    value = "checklist",
+                    testTag = "settings_setup_guide_row",
+                    onClick = onOpenSetupGuide
+                )
+                HairlineDivider()
 
-            // 1. API Key
-            SettingsNavRow("api key", uiState.maskedApiKey, "settings_api_key_row", onOpenApiKey)
-            HairlineDivider()
+                // 1. API Key
+                SettingsNavRow("api key", uiState.maskedApiKey, "settings_api_key_row", onOpenApiKey)
+                HairlineDivider()
 
-            // 2. Voice & Personalities
-            SettingsNavRow("voice", uiState.selectedVoice.displayName, "settings_voice_row", onOpenVoicePicker)
+                // 2. Voice & Personalities
+                SettingsNavRow("voice", uiState.selectedVoice.displayName, "settings_voice_row", onOpenVoicePicker)
             SettingsNavRow(
                 label = "personalities",
                 value = uiState.activePersonaDisplayName,
@@ -181,6 +206,63 @@ fun SettingsScreen(
                 testTag = "settings_theme_switch"
             )
             SettingsSwitchRow(
+                label = "liquid glass ui",
+                description = if (uiState.liquidGlassEnabled) "frosted glass surfaces & glow" else "classic flat monochrome",
+                checked = uiState.liquidGlassEnabled,
+                onCheckedChange = onToggleLiquidGlass,
+                testTag = "settings_liquid_glass_switch"
+            )
+            AnimatedVisibility(visible = uiState.liquidGlassEnabled) {
+                val tierLabel = when {
+                    uiState.liquidGlassIntensity < 0.45f -> "subtle"
+                    uiState.liquidGlassIntensity < 0.80f -> "balanced"
+                    else -> "vivid"
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "glass intensity",
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Light,
+                            fontSize = 14.sp,
+                            color = palette.secondary
+                        )
+                        Text(
+                            text = "$tierLabel · ${(uiState.liquidGlassIntensity * 100).toInt()}%",
+                            style = JarvisStatusStyle,
+                            color = palette.foreground
+                        )
+                    }
+                    Slider(
+                        value = uiState.liquidGlassIntensity,
+                        onValueChange = onChangeGlassIntensity,
+                        valueRange = 0.25f..1.0f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = palette.foreground,
+                            activeTrackColor = palette.foreground,
+                            inactiveTrackColor = palette.hairline
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_glass_intensity_slider")
+                    )
+                }
+            }
+            SettingsSwitchRow(
+                label = "haptic feedback",
+                description = "tactile taps, toggles & alerts",
+                checked = uiState.hapticFeedbackEnabled,
+                onCheckedChange = onToggleHapticFeedback,
+                testTag = "settings_haptic_feedback_switch"
+            )
+            SettingsSwitchRow(
                 label = "persona accents",
                 description = if (uiState.personaAccentsEnabled) "orb colours + arrivals" else "strict monochrome",
                 checked = uiState.personaAccentsEnabled,
@@ -264,6 +346,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(32.dp))
         }
     }
+    }
 }
 
 @Composable
@@ -274,13 +357,26 @@ private fun SettingsNavRow(
     onClick: () -> Unit
 ) {
     val palette = LocalJarvisPalette.current
+    val glass = LocalLiquidGlass.current
+    val haptics = LocalJarvisHaptics.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
+            .padding(vertical = if (glass.enabled) 4.dp else 0.dp)
+            .heightIn(min = 60.dp)
             .testTag(testTag)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 16.dp),
+            .then(
+                if (glass.enabled) {
+                    Modifier.liquidGlassSurface(shape = RoundedCornerShape(16.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .clickable {
+                haptics.tap()
+                onClick()
+            }
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -308,11 +404,20 @@ private fun SettingsSwitchRow(
     testTag: String
 ) {
     val palette = LocalJarvisPalette.current
+    val glass = LocalLiquidGlass.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 68.dp)
-            .padding(start = 24.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
+            .padding(vertical = if (glass.enabled) 4.dp else 0.dp)
+            .heightIn(min = 66.dp)
+            .then(
+                if (glass.enabled) {
+                    Modifier.liquidGlassSurface(shape = RoundedCornerShape(16.dp))
+                } else {
+                    Modifier
+                }
+            )
+            .padding(start = 20.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {

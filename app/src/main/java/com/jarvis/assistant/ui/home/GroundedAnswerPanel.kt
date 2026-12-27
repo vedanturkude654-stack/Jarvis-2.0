@@ -32,7 +32,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.search.GroundedAnswer
 import com.jarvis.assistant.ui.theme.JarvisStatusStyle
+import com.jarvis.assistant.ui.theme.LocalJarvisHaptics
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
+import com.jarvis.assistant.ui.theme.liquidGlassSurface
 
 /** In-app grounded answer card with tappable source links and suggestion chips. Never opens links automatically. */
 @Composable
@@ -44,15 +46,15 @@ fun GroundedAnswerPanel(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalJarvisPalette.current
+    val haptics = LocalJarvisHaptics.current
     val onePx = with(LocalDensity.current) { 1.toDp() }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(18.dp)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .border(onePx, palette.hairline, shape)
-            .background(palette.background.copy(alpha = 0.96f), shape)
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .liquidGlassSurface(shape = shape, emphasized = true)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -76,7 +78,10 @@ fun GroundedAnswerPanel(
                     .heightIn(min = 48.dp)
                     .testTag("dismiss_answer_button")
                     .semantics { contentDescription = "Dismiss answer" }
-                    .clickable(onClick = onDismiss)
+                    .clickable {
+                        haptics.tap()
+                        onDismiss()
+                    }
                     .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
@@ -92,7 +97,7 @@ fun GroundedAnswerPanel(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(onePx, palette.hairline, RoundedCornerShape(6.dp))
+                    .border(onePx, palette.hairline, RoundedCornerShape(8.dp))
                     .padding(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 Text(
@@ -128,7 +133,10 @@ fun GroundedAnswerPanel(
                         .heightIn(min = 48.dp)
                         .testTag("answer_source_$idx")
                         .semantics { contentDescription = "Open source ${source.title}" }
-                        .clickable { onTapSource(source.url) }
+                        .clickable {
+                            haptics.tap()
+                            onTapSource(source.url)
+                        }
                         .padding(vertical = 8.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
@@ -162,8 +170,11 @@ fun GroundedAnswerPanel(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("answer_suggestion_$idx")
-                            .border(onePx, palette.hairline, RoundedCornerShape(24.dp))
-                            .clickable { onTapSuggestion(suggestion) }
+                            .liquidGlassSurface(shape = RoundedCornerShape(24.dp))
+                            .clickable {
+                                haptics.tap()
+                                onTapSuggestion(suggestion)
+                            }
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {

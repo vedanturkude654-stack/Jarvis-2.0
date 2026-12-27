@@ -96,20 +96,47 @@ class JarvisPreferences(context: Context) {
     )
     val crowdModeEnabled: StateFlow<Boolean> = _crowdModeEnabled.asStateFlow()
 
+    // Liquid Glass frosted UI and tactile haptic feedback enabled by default with user controls in Settings.
+    private val _liquidGlassEnabled = MutableStateFlow(
+        plainPrefs.getBoolean(KEY_LIQUID_GLASS_ENABLED, true)
+    )
+    val liquidGlassEnabled: StateFlow<Boolean> = _liquidGlassEnabled.asStateFlow()
+
+    private val _liquidGlassIntensity = MutableStateFlow(
+        plainPrefs.getFloat(KEY_LIQUID_GLASS_INTENSITY, DEFAULT_GLASS_INTENSITY)
+    )
+    val liquidGlassIntensity: StateFlow<Float> = _liquidGlassIntensity.asStateFlow()
+
+    private val _hapticFeedbackEnabled = MutableStateFlow(
+        plainPrefs.getBoolean(KEY_HAPTIC_FEEDBACK_ENABLED, true)
+    )
+    val hapticFeedbackEnabled: StateFlow<Boolean> = _hapticFeedbackEnabled.asStateFlow()
+
     private val _hasApiKey = MutableStateFlow(hasStoredApiKey())
     val hasApiKey: StateFlow<Boolean> = _hasApiKey.asStateFlow()
 
     private val _maskedApiKey = MutableStateFlow(computeMaskedKey())
     val maskedApiKey: StateFlow<String> = _maskedApiKey.asStateFlow()
 
-    fun getApiKey(): String? =
-        runCatching { securePrefs.getString(KEY_GEMINI_API_KEY, null) }
-            .getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+    fun getApiKey(): String? {
+        val stored = runCatching { securePrefs.getString(KEY_GEMINI_API_KEY, null) }
+            .onFailure { err ->
+                runCatching {
+                    android.util.Log.e("JarvisNet", "Failed reading stored API key: ${err.javaClass.simpleName}")
+                }
+            }
+            .getOrNull()
+            ?.trim()
+            ?.replace(Regex("[\\r\\n\\s]+"), "")
+            ?.takeIf { it.isNotEmpty() }
+        if (stored != null) return stored
+        return readBuildConfigKeyFallback()
+    }
 
     fun hasStoredApiKey(): Boolean = getApiKey() != null
 
     fun saveApiKey(value: String) {
-        val cleaned = value.trim()
+        val cleaned = value.trim().replace(Regex("[\\r\\n\\s]+"), "")
         if (cleaned.isEmpty()) {
             clearApiKey()
             return
@@ -121,8 +148,9 @@ class JarvisPreferences(context: Context) {
 
     fun clearApiKey() {
         securePrefs.edit().remove(KEY_GEMINI_API_KEY).apply()
-        _hasApiKey.value = false
-        _maskedApiKey.value = NOT_SET_LABEL
+        val fallback = readBuildConfigKeyFallback()
+        _hasApiKey.value = fallback != null
+        _maskedApiKey.value = fallback?.let(::mask) ?: NOT_SET_LABEL
     }
 
     fun saveVoiceprintJson(json: String) {
@@ -216,6 +244,22 @@ class JarvisPreferences(context: Context) {
         _crowdModeEnabled.value = enabled
     }
 
+    fun setLiquidGlassEnabled(enabled: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_LIQUID_GLASS_ENABLED, enabled).apply()
+        _liquidGlassEnabled.value = enabled
+    }
+
+    fun setLiquidGlassIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0.25f, 1.0f)
+        plainPrefs.edit().putFloat(KEY_LIQUID_GLASS_INTENSITY, clamped).apply()
+        _liquidGlassIntensity.value = clamped
+    }
+
+    fun setHapticFeedbackEnabled(enabled: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_HAPTIC_FEEDBACK_ENABLED, enabled).apply()
+        _hapticFeedbackEnabled.value = enabled
+    }
+
     fun isSetupGuideCompleted(): Boolean =
         plainPrefs.getBoolean(KEY_SETUP_GUIDE_COMPLETED, false)
 
@@ -266,15 +310,40 @@ class JarvisPreferences(context: Context) {
         private const val KEY_NOTIFICATION_READER = "notification_reader_enabled"
         private const val KEY_OPEN_SEARCH_IN_CHROME = "open_search_in_chrome"
         private const val KEY_CROWD_MODE_ENABLED = "crowd_mode_enabled"
+        private const val KEY_LIQUID_GLASS_ENABLED = "liquid_glass_enabled"
+        private const val KEY_LIQUID_GLASS_INTENSITY = "liquid_glass_intensity"
+        private const val KEY_HAPTIC_FEEDBACK_ENABLED = "haptic_feedback_enabled"
         private const val KEY_SETUP_GUIDE_COMPLETED = "setup_guide_completed"
         private const val KEY_USER_NAME = "user_name"
         private const val KEY_LANGUAGE = "language"
         private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"
         private const val DEFAULT_LANGUAGE = "auto"
         const val DEFAULT_VOICE_LOCK_THRESHOLD = 0.62f
+        const val DEFAULT_GLASS_INTENSITY = 0.70f
         const val NOT_SET_LABEL = "not set"
 
+        private fun readBuildConfigKeyFallback(): String? = runCatching {
+            val clazz = Class.forName("com.jarvis.assistant.BuildConfig")
+            val field = clazz.getField("GEMINI_API_KEY")
+            val raw = (field.get(null) as? String)?.trim().orEmpty()
+            raw.takeIf { it.isNotEmpty() && !it.equals("MY_GEMINI_API_KEY", ignoreCase = true) && !it.equals("null", ignoreCase = true) }
+        }.getOrNull()
+
         private fun createEncryptedPrefs(context: Context): SharedPreferences {
+            return runCatching {
+                buildEncryptedPrefs(context)
+            }.recoverCatching { err ->
+                runCatching {
+                    android.util.Log.e("JarvisNet", "Encrypted prefs recovery after ${err.javaClass.simpleName}")
+                }
+                context.deleteSharedPreferences(SECURE_PREFS_NAME)
+                buildEncryptedPrefs(context)
+            }.getOrElse {
+                context.getSharedPreferences(SECURE_PREFS_NAME + "_fallback", Context.MODE_PRIVATE)
+            }
+        }
+
+        private fun buildEncryptedPrefs(context: Context): SharedPreferences {
             val masterKey = MasterKey.Builder(context)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
                 .build()

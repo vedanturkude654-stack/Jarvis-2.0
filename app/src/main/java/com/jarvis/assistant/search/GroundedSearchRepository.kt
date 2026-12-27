@@ -5,14 +5,15 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jarvis.assistant.data.JarvisPreferences
-import com.jarvis.assistant.service.ServiceLogBuffer
+import com.jarvis.assistant.network.GeminiApiDiagnostics
+import com.jarvis.assistant.network.GeminiApiError
+import com.jarvis.assistant.network.GeminiErrorKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.util.concurrent.TimeUnit
 
 data class SearchSourceLink(
     val title: String,
@@ -45,15 +46,11 @@ object SafeUrlValidator {
 
 /**
  * Real in-app research repository powered by Gemini REST generateContent with Google Search grounding.
- * Uses the user's locally stored Gemini API key so all research, answers, and citations happen
- * strictly inside Jarvis without launching Chrome.
+ * Uses active Gemini models, x-goog-api-key header auth, secret-redacted Logcat logging, and specific error classification.
  */
 class GeminiGroundedSearchRepository(
     private val preferences: JarvisPreferences,
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .build()
+    private val httpClient: OkHttpClient = GeminiApiDiagnostics.buildRestClient()
 ) : GroundedSearchRepository {
 
     override suspend fun search(query: String, language: String): GroundedAnswer =
@@ -71,26 +68,43 @@ class GeminiGroundedSearchRepository(
                 )
             }
 
-            // Try search-grounded Gemini models in order.
-            for (model in SEARCH_MODELS) {
-                val grounded = callGemini(apiKey, model, cleanQuery, language, useSearchTool = true)
+            var lastError: GeminiApiError? = null
+
+            // Try search-grounded active Gemini models in order.
+            for (model in GeminiApiDiagnostics.REST_MODELS) {
+                val (grounded, err) = callGemini(apiKey, model, cleanQuery, language, useSearchTool = true)
                 if (grounded != null) return@withContext grounded
+                lastError = err
+                if (err != null && !err.shouldTryFallbackModel) {
+                    return@withContext errorAnswer(cleanQuery, err)
+                }
             }
 
             // Fallback: direct Gemini answer without search tool if grounding isn't available on the key/model.
-            val direct = callGemini(apiKey, SEARCH_MODELS.first(), cleanQuery, language, useSearchTool = false)
-            if (direct != null) return@withContext direct
+            for (model in GeminiApiDiagnostics.REST_MODELS) {
+                val (direct, err) = callGemini(apiKey, model, cleanQuery, language, useSearchTool = false)
+                if (direct != null) return@withContext direct
+                lastError = err
+                if (err != null && !err.shouldTryFallbackModel) {
+                    return@withContext errorAnswer(cleanQuery, err)
+                }
+            }
 
-            ServiceLogBuffer.log("search", "all Gemini research attempts failed for query")
-            GroundedAnswer(
-                query = cleanQuery,
-                answerText = "Couldn't complete live research for \"$cleanQuery\" right now. Check your internet connection or API key in Settings.",
-                sources = emptyList(),
-                suggestions = listOf("$cleanQuery summary"),
-                isPlaceholder = false,
-                notice = "Research request failed."
+            val finalErr = lastError ?: GeminiApiError(
+                kind = GeminiErrorKind.UNKNOWN,
+                userMessage = "Research failed without a response from Gemini."
             )
+            errorAnswer(cleanQuery, finalErr)
         }
+
+    private fun errorAnswer(query: String, err: GeminiApiError): GroundedAnswer = GroundedAnswer(
+        query = query,
+        answerText = err.userMessage,
+        sources = emptyList(),
+        suggestions = listOf("$query summary"),
+        isPlaceholder = false,
+        notice = err.detail?.take(120) ?: err.kind.code
+    )
 
     private fun callGemini(
         apiKey: String,
@@ -98,7 +112,7 @@ class GeminiGroundedSearchRepository(
         query: String,
         language: String,
         useSearchTool: Boolean
-    ): GroundedAnswer? {
+    ): Pair<GroundedAnswer?, GeminiApiError?> {
         val langHint = when {
             language.startsWith("hi", ignoreCase = true) -> "Reply in natural Hindi."
             language.startsWith("mr", ignoreCase = true) -> "Reply in natural Marathi."
@@ -116,6 +130,7 @@ class GeminiGroundedSearchRepository(
         val bodyJson = JsonObject().apply {
             add("contents", JsonArray().apply {
                 add(JsonObject().apply {
+                    addProperty("role", "user")
                     add("parts", JsonArray().apply {
                         add(JsonObject().apply { addProperty("text", prompt) })
                     })
@@ -126,30 +141,33 @@ class GeminiGroundedSearchRepository(
                     add(JsonObject().apply { add("google_search", JsonObject()) })
                 })
             }
-            add("generationConfig", JsonObject().apply {
-                addProperty("temperature", 0.3)
-            })
         }
 
-        val encodedKey = Uri.encode(apiKey.trim())
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$encodedKey"
+        val url = GeminiApiDiagnostics.generateContentUrl(model)
         val request = Request.Builder()
             .url(url)
+            .header("x-goog-api-key", apiKey.trim())
             .post(bodyJson.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        return runCatching {
+        return try {
             httpClient.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    ServiceLogBuffer.log("search", "$model HTTP ${response.code} (search=$useSearchTool)")
-                    return null
+                    GeminiApiDiagnostics.logHttpError("search", "$model(grounded=$useSearchTool)", response.code, raw)
+                    return null to GeminiApiDiagnostics.classifyHttpError(response.code, raw, model)
                 }
-                parseGroundedResponse(raw, query, useSearchTool)
+                val parsed = parseGroundedResponse(raw, query, useSearchTool)
+                if (parsed == null) {
+                    GeminiApiDiagnostics.logInfo("search", "$model returned empty candidate (grounded=$useSearchTool)")
+                    return null to GeminiApiError(GeminiErrorKind.UNKNOWN, "Gemini returned an empty answer for \"$query\".", model = model)
+                }
+                parsed to null
             }
-        }.onFailure { err ->
-            ServiceLogBuffer.log("search", "$model error: ${err.javaClass.simpleName}")
-        }.getOrNull()
+        } catch (err: Throwable) {
+            GeminiApiDiagnostics.logException("search", model, err)
+            null to GeminiApiDiagnostics.classifyThrowable(err, model)
+        }
     }
 
     private fun parseGroundedResponse(raw: String, query: String, grounded: Boolean): GroundedAnswer? {
@@ -192,10 +210,6 @@ class GeminiGroundedSearchRepository(
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-        private val SEARCH_MODELS = listOf(
-            "gemini-2.5-flash",
-            "gemini-2.0-flash"
-        )
     }
 }
 

@@ -62,6 +62,9 @@ private val LightColorScheme = lightColorScheme(
 @Composable
 fun JarvisTheme(
     darkTheme: Boolean,
+    liquidGlassEnabled: Boolean = true,
+    liquidGlassIntensity: Float = 0.70f,
+    hapticFeedbackEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val palette = if (darkTheme) {
@@ -83,6 +86,13 @@ fun JarvisTheme(
     }
 
     val view = LocalView.current
+    val haptics = androidx.compose.runtime.remember(view, hapticFeedbackEnabled) {
+        JarvisHaptics.from(view.context, view, hapticFeedbackEnabled)
+    }
+    val glassConfig = androidx.compose.runtime.remember(liquidGlassEnabled, liquidGlassIntensity) {
+        LiquidGlassConfig(enabled = liquidGlassEnabled, intensity = liquidGlassIntensity)
+    }
+
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
@@ -96,7 +106,11 @@ fun JarvisTheme(
         }
     }
 
-    CompositionLocalProvider(LocalJarvisPalette provides palette) {
+    CompositionLocalProvider(
+        LocalJarvisPalette provides palette,
+        LocalLiquidGlass provides glassConfig,
+        LocalJarvisHaptics provides haptics
+    ) {
         MaterialTheme(
             colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
             typography = JarvisTypography,

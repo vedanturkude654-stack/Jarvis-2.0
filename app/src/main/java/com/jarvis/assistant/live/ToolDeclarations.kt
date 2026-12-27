@@ -495,13 +495,15 @@ object ToolDeclarations {
     ): JsonObject = JsonObject().apply {
         addProperty("name", name)
         addProperty("description", description)
-        add("parameters", JsonObject().apply {
-            addProperty("type", "OBJECT")
-            add("properties", properties)
-            if (required.isNotEmpty()) {
-                add("required", JsonArray().apply { required.forEach { add(it) } })
-            }
-        })
+        if (properties.size() > 0) {
+            add("parameters", JsonObject().apply {
+                addProperty("type", "OBJECT")
+                add("properties", properties)
+                if (required.isNotEmpty()) {
+                    add("required", JsonArray().apply { required.forEach { add(it) } })
+                }
+            })
+        }
     }
 
     private fun props(vararg entries: Pair<String, JsonObject>): JsonObject =

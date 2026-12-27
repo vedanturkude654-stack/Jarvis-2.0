@@ -6,15 +6,22 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jarvis.assistant.data.VoiceOption
+import com.jarvis.assistant.network.ConnectionTestResult
+import com.jarvis.assistant.network.GeminiApiDiagnostics
+import com.jarvis.assistant.network.GeminiApiError
+import com.jarvis.assistant.network.GeminiErrorKind
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
-import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /** Event callbacks emitted by GeminiLiveClient from the OkHttp WebSocket thread. */
@@ -44,16 +51,20 @@ class GeminiLiveClient(
         systemInstruction: String,
         includeTools: Boolean,
         crowdMode: Boolean = false,
+        modelName: String = LIVE_MODEL,
         listener: GeminiLiveListener
     ) {
         close()
-        val encodedKey = URLEncoder.encode(apiKey.trim(), Charsets.UTF_8.name())
-        val url = "$ENDPOINT_BASE?key=$encodedKey"
-        val request = Request.Builder().url(url).build()
+        val request = Request.Builder()
+            .url(ENDPOINT_BASE)
+            .header("x-goog-api-key", apiKey.trim())
+            .build()
 
+        GeminiApiDiagnostics.logInfo("live", "connecting model=$modelName")
         webSocket = httpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                val setup = buildSetupPayload(voice, systemInstruction, includeTools, crowdMode)
+                GeminiApiDiagnostics.logInfo("live", "ws open HTTP=${response.code} model=$modelName")
+                val setup = buildSetupPayload(voice, systemInstruction, includeTools, crowdMode, modelName)
                 webSocket.send(gson.toJson(setup))
             }
 
@@ -66,22 +77,29 @@ class GeminiLiveClient(
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                val safeReason = GeminiApiDiagnostics.redactSecrets(reason)
+                GeminiApiDiagnostics.logInfo("live", "ws closing code=$code reason=$safeReason")
                 webSocket.close(1000, null)
-                listener.onClosed(code, reason.ifBlank { "closed" })
+                listener.onClosed(code, safeReason.ifBlank { "closed" })
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                listener.onClosed(code, reason.ifBlank { "closed" })
+                val safeReason = GeminiApiDiagnostics.redactSecrets(reason)
+                GeminiApiDiagnostics.logInfo("live", "ws closed code=$code reason=$safeReason")
+                listener.onClosed(code, safeReason.ifBlank { "closed" })
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 val status = response?.code
-                val msg = when {
-                    status != null -> "http $status"
-                    !t.message.isNullOrBlank() -> sanitizeError(t.message!!)
-                    else -> "connection failed"
+                val rawBody = runCatching { response?.body?.string().orEmpty() }.getOrDefault("")
+                val classified = if (status != null) {
+                    GeminiApiDiagnostics.logHttpError("live", modelName, status, rawBody.ifBlank { t.message.orEmpty() })
+                    GeminiApiDiagnostics.classifyHttpError(status, rawBody.ifBlank { t.message.orEmpty() }, modelName)
+                } else {
+                    GeminiApiDiagnostics.logException("live", modelName, t)
+                    GeminiApiDiagnostics.classifyThrowable(t, modelName)
                 }
-                listener.onError(msg)
+                listener.onError(classified.userMessage)
             }
         })
     }
@@ -158,10 +176,11 @@ class GeminiLiveClient(
         voice: VoiceOption,
         systemInstruction: String,
         includeTools: Boolean,
-        crowdMode: Boolean
+        crowdMode: Boolean,
+        modelName: String
     ): JsonObject = JsonObject().apply {
         add("setup", JsonObject().apply {
-            addProperty("model", LIVE_MODEL)
+            addProperty("model", modelName)
             add("generationConfig", JsonObject().apply {
                 add("responseModalities", JsonArray().apply { add("AUDIO") })
                 add("speechConfig", JsonObject().apply {
@@ -254,46 +273,119 @@ class GeminiLiveClient(
     }
 
     companion object {
-        const val ENDPOINT_BASE =
-            "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-        const val LIVE_MODEL = "models/gemini-3.1-flash-live-preview"
-        private const val TEST_TIMEOUT_MS = 9_000L
+        const val ENDPOINT_BASE = GeminiApiDiagnostics.LIVE_WS_ENDPOINT
+        val LIVE_MODEL: String = GeminiApiDiagnostics.LIVE_MODELS.first()
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private const val TEST_TIMEOUT_MS = 10_000L
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .pingInterval(20, TimeUnit.SECONDS)
             .build()
 
-        /** Opens a short-lived WebSocket, waits up to 9s for setupComplete, then closes cleanly. */
-        suspend fun testConnection(apiKey: String, voice: VoiceOption): Boolean {
-            if (apiKey.isBlank()) return false
-            val result = CompletableDeferred<Boolean>()
-            val client = GeminiLiveClient()
-            client.connect(
-                apiKey = apiKey,
-                voice = voice,
-                systemInstruction = "Respond briefly.",
-                includeTools = false,
-                listener = object : GeminiLiveListener {
-                    override fun onSetupComplete() { result.complete(true) }
-                    override fun onAudioPcm(pcm24k: ByteArray) = Unit
-                    override fun onInputTranscript(text: String) = Unit
-                    override fun onInterrupted() = Unit
-                    override fun onTurnComplete() = Unit
-                    override fun onToolCall(callId: String, name: String, args: JsonObject) = Unit
-                    override fun onGoAway() = Unit
-                    override fun onClosed(code: Int, reason: String) {
-                        if (!result.isCompleted) result.complete(false)
+        /**
+         * Runs a real Gemini REST generateContent check (captures exact HTTP status code and error body)
+         * followed by a quick Live WebSocket setup check, returning a specific user-readable result.
+         */
+        suspend fun testConnectionDetailed(apiKey: String, voice: VoiceOption): ConnectionTestResult {
+            val cleanKey = apiKey.trim().replace(Regex("[\\r\\n\\s]+"), "")
+            if (cleanKey.isBlank()) {
+                return ConnectionTestResult(false, "API key is empty.", GeminiErrorKind.INVALID_KEY)
+            }
+
+            // 1. Probe active REST model so we get exact HTTP status codes (400/401/403/404/429/5xx).
+            val restCheck = withContext(Dispatchers.IO) {
+                val client = GeminiApiDiagnostics.buildRestClient()
+                val body = JsonObject().apply {
+                    add("contents", JsonArray().apply {
+                        add(JsonObject().apply {
+                            addProperty("role", "user")
+                            add("parts", JsonArray().apply {
+                                add(JsonObject().apply { addProperty("text", "Reply with ok.") })
+                            })
+                        })
+                    })
+                }
+                var lastErr: GeminiApiError? = null
+                for (model in GeminiApiDiagnostics.REST_MODELS) {
+                    val req = Request.Builder()
+                        .url(GeminiApiDiagnostics.generateContentUrl(model))
+                        .header("x-goog-api-key", cleanKey)
+                        .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+                        .build()
+                    val (ok, err) = try {
+                        client.newCall(req).execute().use { res ->
+                            val raw = res.body?.string().orEmpty()
+                            if (res.isSuccessful) {
+                                GeminiApiDiagnostics.logInfo("test", "REST ok model=$model HTTP=${res.code}")
+                                true to null
+                            } else {
+                                GeminiApiDiagnostics.logHttpError("test", model, res.code, raw)
+                                false to GeminiApiDiagnostics.classifyHttpError(res.code, raw, model)
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        GeminiApiDiagnostics.logException("test", model, e)
+                        false to GeminiApiDiagnostics.classifyThrowable(e, model)
                     }
-                    override fun onError(message: String) {
-                        if (!result.isCompleted) result.complete(false)
+                    if (ok) return@withContext ConnectionTestResult(true, "Connected ($model)", modelUsed = model, httpStatus = 200)
+                    lastErr = err
+                    if (err != null && !err.shouldTryFallbackModel) {
+                        return@withContext ConnectionTestResult(false, err.userMessage, err.kind, model, err.httpStatus)
                     }
                 }
+                val finalErr = lastErr ?: GeminiApiError(GeminiErrorKind.UNKNOWN, "Could not reach Gemini API.")
+                ConnectionTestResult(false, finalErr.userMessage, finalErr.kind, finalErr.model, finalErr.httpStatus)
+            }
+            if (!restCheck.ok) return restCheck
+
+            // 2. Verify Live WebSocket setupComplete quickly.
+            for (liveModel in GeminiApiDiagnostics.LIVE_MODELS) {
+                val deferred = CompletableDeferred<ConnectionTestResult>()
+                val client = GeminiLiveClient()
+                client.connect(
+                    apiKey = cleanKey,
+                    voice = voice,
+                    systemInstruction = "Respond briefly.",
+                    includeTools = false,
+                    modelName = liveModel,
+                    listener = object : GeminiLiveListener {
+                        override fun onSetupComplete() {
+                            deferred.complete(ConnectionTestResult(true, "OK — REST (${restCheck.modelUsed}) & Live ($liveModel) ready"))
+                        }
+                        override fun onAudioPcm(pcm24k: ByteArray) = Unit
+                        override fun onInputTranscript(text: String) = Unit
+                        override fun onInterrupted() = Unit
+                        override fun onTurnComplete() = Unit
+                        override fun onToolCall(callId: String, name: String, args: JsonObject) = Unit
+                        override fun onGoAway() = Unit
+                        override fun onClosed(code: Int, reason: String) {
+                            if (!deferred.isCompleted) {
+                                deferred.complete(ConnectionTestResult(false, "Live socket closed ($code): $reason", GeminiErrorKind.UNKNOWN, liveModel))
+                            }
+                        }
+                        override fun onError(message: String) {
+                            if (!deferred.isCompleted) {
+                                deferred.complete(ConnectionTestResult(false, message, GeminiErrorKind.UNKNOWN, liveModel))
+                            }
+                        }
+                    }
+                )
+                val res = withTimeoutOrNull(TEST_TIMEOUT_MS) { deferred.await() }
+                    ?: ConnectionTestResult(false, "Live voice check timed out ($liveModel).", GeminiErrorKind.TIMEOUT, liveModel)
+                client.close()
+                if (res.ok) return res
+            }
+
+            return ConnectionTestResult(
+                ok = true,
+                message = "REST OK (${restCheck.modelUsed}), Live voice timed out — try starting a voice call."
             )
-            val ok = withTimeoutOrNull(TEST_TIMEOUT_MS) { result.await() } ?: false
-            client.close()
-            return ok
         }
+
+        /** Backwards-compatible Boolean wrapper. */
+        suspend fun testConnection(apiKey: String, voice: VoiceOption): Boolean =
+            testConnectionDetailed(apiKey, voice).ok
     }
 }

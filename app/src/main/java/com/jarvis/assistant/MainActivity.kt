@@ -165,7 +165,12 @@ class MainActivity : ComponentActivity() {
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
 
-            JarvisTheme(darkTheme = uiState.darkTheme) {
+            JarvisTheme(
+                darkTheme = uiState.darkTheme,
+                liquidGlassEnabled = uiState.liquidGlassEnabled,
+                liquidGlassIntensity = uiState.liquidGlassIntensity,
+                hapticFeedbackEnabled = uiState.hapticFeedbackEnabled
+            ) {
                 JarvisAppContent(
                     controller = controller,
                     uiState = uiState,
@@ -465,6 +470,9 @@ private fun JarvisAppContent(
                 },
                 onOpenOrbStudio = { screen = JarvisScreen.ORB_STUDIO },
                 onToggleTheme = { controller.setDarkTheme(it) },
+                onToggleLiquidGlass = { controller.setLiquidGlassEnabled(it) },
+                onChangeGlassIntensity = { controller.setLiquidGlassIntensity(it) },
+                onToggleHapticFeedback = { controller.setHapticFeedbackEnabled(it) },
                 onTogglePersonaAccents = { controller.setPersonaAccentsEnabled(it) },
                 onToggleGamingMode = { controller.setGamingModeEnabled(it) },
                 onToggleVisionMode = onToggleVisionMode,

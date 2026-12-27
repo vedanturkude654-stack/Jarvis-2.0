@@ -6,6 +6,9 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jarvis.assistant.data.JarvisPreferences
 import com.jarvis.assistant.live.ToolDeclarations
+import com.jarvis.assistant.network.GeminiApiDiagnostics
+import com.jarvis.assistant.network.GeminiApiError
+import com.jarvis.assistant.network.GeminiErrorKind
 import com.jarvis.assistant.routines.JarvisRoutine
 import com.jarvis.assistant.routines.RoutineStep
 import com.jarvis.assistant.routines.RoutineStore
@@ -19,7 +22,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.TimeUnit
 
 data class AgentGoalResult(
     val ok: Boolean,
@@ -46,10 +48,7 @@ class AgentTaskRunner(
     private val routineStore: RoutineStore? = null,
     private val onStatusHint: (String) -> Unit = {},
     private val onProgressSpeak: (String) -> Unit = {},
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val httpClient: OkHttpClient = GeminiApiDiagnostics.buildRestClient()
 ) {
     private val steeringQueue = ConcurrentLinkedQueue<String>()
     @Volatile private var running = false
@@ -154,30 +153,37 @@ class AgentTaskRunner(
                         })
                     }
 
-                    val modelObj = callPlannerModel(apiKey, contents, tools)
-                        ?: run {
-                            consecutiveErrors++
-                            if (consecutiveErrors >= 2) {
-                                val msg = buildReport(
-                                    "Planner connection failed after $stepsExecuted steps.",
-                                    doneItems,
-                                    failedItems
-                                )
-                                return@withContext finishAndRecord(
-                                    goal = cleanGoal,
-                                    ok = false,
-                                    status = if (doneItems.isNotEmpty()) "partial" else "failed",
-                                    summary = msg,
-                                    stepsExecuted = stepsExecuted,
-                                    doneItems = doneItems,
-                                    failedItems = failedItems,
-                                    historySteps = historySteps,
-                                    error = "planner_network_error"
-                                )
-                            }
-                            delay(500)
-                            continue
+                    val (modelObj, plannerErr) = callPlannerModel(apiKey, contents, tools)
+                    if (modelObj == null) {
+                        val err = plannerErr ?: GeminiApiError(
+                            GeminiErrorKind.UNKNOWN,
+                            "Planner did not receive a valid response from Gemini."
+                        )
+                        consecutiveErrors++
+                        val failFast = err.kind == GeminiErrorKind.INVALID_KEY ||
+                            err.kind == GeminiErrorKind.QUOTA_EXCEEDED ||
+                            err.kind == GeminiErrorKind.NO_INTERNET
+                        if (failFast || consecutiveErrors >= 2) {
+                            val msg = buildReport(
+                                err.userMessage,
+                                doneItems,
+                                failedItems
+                            )
+                            return@withContext finishAndRecord(
+                                goal = cleanGoal,
+                                ok = false,
+                                status = if (doneItems.isNotEmpty()) "partial" else "failed",
+                                summary = msg,
+                                stepsExecuted = stepsExecuted,
+                                doneItems = doneItems,
+                                failedItems = failedItems,
+                                historySteps = historySteps,
+                                error = err.kind.code
+                            )
                         }
+                        delay(500)
+                        continue
+                    }
                     consecutiveErrors = 0
 
                     val parts = modelObj.getAsJsonArray("parts") ?: JsonArray()
@@ -238,6 +244,7 @@ class AgentTaskRunner(
                         }
 
                         val name = call.get("name")?.asString?.trim().orEmpty()
+                        val callId = call.get("id")?.asString?.trim()?.takeIf { it.isNotEmpty() }
                         val args = call.getAsJsonObject("args") ?: JsonObject()
 
                         // Local planning tool: display the planned steps upfront on screen.
@@ -253,6 +260,7 @@ class AgentTaskRunner(
                             }
                             responseParts.add(JsonObject().apply {
                                 add("functionResponse", JsonObject().apply {
+                                    if (callId != null) addProperty("id", callId)
                                     addProperty("name", name)
                                     add("response", JsonObject().apply {
                                         addProperty("ok", true)
@@ -386,6 +394,7 @@ class AgentTaskRunner(
 
                         responseParts.add(JsonObject().apply {
                             add("functionResponse", JsonObject().apply {
+                                if (callId != null) addProperty("id", callId)
                                 addProperty("name", name)
                                 add("response", resp)
                             })
@@ -501,7 +510,7 @@ class AgentTaskRunner(
         apiKey: String,
         contents: JsonArray,
         tools: JsonArray
-    ): JsonObject? {
+    ): Pair<JsonObject?, GeminiApiError?> {
         val body = JsonObject().apply {
             add("systemInstruction", JsonObject().apply {
                 add("parts", JsonArray().apply {
@@ -510,36 +519,45 @@ class AgentTaskRunner(
             })
             add("contents", contents)
             add("tools", tools)
-            add("generationConfig", JsonObject().apply {
-                addProperty("temperature", 0.2)
-            })
         }
 
-        val encodedKey = Uri.encode(apiKey.trim())
-        for (model in PLANNER_MODELS) {
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$encodedKey"
+        var lastError: GeminiApiError? = null
+        for (model in GeminiApiDiagnostics.REST_MODELS) {
+            val url = GeminiApiDiagnostics.generateContentUrl(model)
             val req = Request.Builder()
                 .url(url)
+                .header("x-goog-api-key", apiKey.trim())
                 .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
-            val candidate = runCatching {
+            val (candidate, err) = try {
                 httpClient.newCall(req).execute().use { res ->
                     val raw = res.body?.string().orEmpty()
                     if (!res.isSuccessful) {
-                        ServiceLogBuffer.log("agent", "$model HTTP ${res.code}")
-                        return@use null
+                        GeminiApiDiagnostics.logHttpError("agent", model, res.code, raw)
+                        return@use null to GeminiApiDiagnostics.classifyHttpError(res.code, raw, model)
                     }
                     val root = JsonParser.parseString(raw).asJsonObject
-                    root.getAsJsonArray("candidates")?.firstOrNull()?.asJsonObject?.getAsJsonObject("content")
+                    val content = root.getAsJsonArray("candidates")?.firstOrNull()?.asJsonObject?.getAsJsonObject("content")
+                    if (content == null) {
+                        GeminiApiDiagnostics.logInfo("agent", "$model returned empty candidates")
+                        null to GeminiApiError(GeminiErrorKind.UNKNOWN, "Gemini returned an empty plan ($model).", model = model)
+                    } else {
+                        content to null
+                    }
                 }
-            }.onFailure { err ->
-                ServiceLogBuffer.log("agent", "$model err: ${err.javaClass.simpleName}")
-            }.getOrNull()
+            } catch (e: Throwable) {
+                GeminiApiDiagnostics.logException("agent", model, e)
+                null to GeminiApiDiagnostics.classifyThrowable(e, model)
+            }
 
-            if (candidate != null) return candidate
+            if (candidate != null) return candidate to null
+            lastError = err
+            if (err != null && !err.shouldTryFallbackModel) {
+                return null to err
+            }
         }
-        return null
+        return null to (lastError ?: GeminiApiError(GeminiErrorKind.UNKNOWN, "All Gemini planner models failed."))
     }
 
     private fun buildAgentToolsArray(): JsonArray {
@@ -592,7 +610,6 @@ class AgentTaskRunner(
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-        private val PLANNER_MODELS = listOf("gemini-2.5-flash", "gemini-2.0-flash")
         private const val MAX_AGENT_TURNS = 25
         private val PERMISSION_PAUSE_ERRORS = setOf(
             "permission_required",

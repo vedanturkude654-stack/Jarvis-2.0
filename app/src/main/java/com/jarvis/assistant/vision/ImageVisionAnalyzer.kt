@@ -9,7 +9,9 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.jarvis.assistant.data.JarvisPreferences
-import com.jarvis.assistant.service.ServiceLogBuffer
+import com.jarvis.assistant.network.GeminiApiDiagnostics
+import com.jarvis.assistant.network.GeminiApiError
+import com.jarvis.assistant.network.GeminiErrorKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -17,7 +19,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.ByteArrayOutputStream
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
 data class VisionAnalysisResult(
@@ -35,10 +36,7 @@ data class VisionAnalysisResult(
  */
 class ImageVisionAnalyzer(
     private val preferences: JarvisPreferences,
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val httpClient: OkHttpClient = GeminiApiDiagnostics.buildRestClient()
 ) {
 
     suspend fun analyzeUri(
@@ -118,6 +116,7 @@ class ImageVisionAnalyzer(
         val body = JsonObject().apply {
             add("contents", JsonArray().apply {
                 add(JsonObject().apply {
+                    addProperty("role", "user")
                     add("parts", JsonArray().apply {
                         add(JsonObject().apply { addProperty("text", prompt) })
                         add(JsonObject().apply {
@@ -129,36 +128,36 @@ class ImageVisionAnalyzer(
                     })
                 })
             })
-            add("generationConfig", JsonObject().apply {
-                addProperty("temperature", 0.25)
-            })
         }
 
-        val encodedKey = Uri.encode(apiKey.trim())
-        for (model in VISION_MODELS) {
-            val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$encodedKey"
+        var lastError: GeminiApiError? = null
+        for (model in GeminiApiDiagnostics.REST_MODELS) {
+            val url = GeminiApiDiagnostics.generateContentUrl(model)
             val req = Request.Builder()
                 .url(url)
+                .header("x-goog-api-key", apiKey.trim())
                 .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .build()
-            val text = runCatching {
+            val (text, err) = try {
                 httpClient.newCall(req).execute().use { res ->
                     val raw = res.body?.string().orEmpty()
                     if (!res.isSuccessful) {
-                        ServiceLogBuffer.log("vision", "$model HTTP ${res.code}")
-                        return@use null
+                        GeminiApiDiagnostics.logHttpError("vision", model, res.code, raw)
+                        return@use null to GeminiApiDiagnostics.classifyHttpError(res.code, raw, model)
                     }
                     val root = JsonParser.parseString(raw).asJsonObject
                     val parts = root.getAsJsonArray("candidates")?.firstOrNull()
                         ?.asJsonObject?.getAsJsonObject("content")?.getAsJsonArray("parts")
-                    parts?.mapNotNull { it.asJsonObject.get("text")?.asString?.trim() }
+                    val answer = parts?.mapNotNull { it.asJsonObject.get("text")?.asString?.trim() }
                         ?.filter { it.isNotEmpty() }
                         ?.joinToString("\n")
                         ?.takeIf { it.isNotBlank() }
+                    answer to (if (answer == null) GeminiApiError(GeminiErrorKind.UNKNOWN, "Gemini returned an empty vision response.", model = model) else null)
                 }
-            }.onFailure { err ->
-                ServiceLogBuffer.log("vision", "$model err: ${err.javaClass.simpleName}")
-            }.getOrNull()
+            } catch (e: Throwable) {
+                GeminiApiDiagnostics.logException("vision", model, e)
+                null to GeminiApiDiagnostics.classifyThrowable(e, model)
+            }
 
             if (!text.isNullOrBlank()) {
                 return@withContext VisionAnalysisResult(
@@ -167,13 +166,23 @@ class ImageVisionAnalyzer(
                     answerText = text.trim()
                 )
             }
+            lastError = err
+            if (err != null && !err.shouldTryFallbackModel) {
+                return@withContext VisionAnalysisResult(
+                    ok = false,
+                    question = cleanQuestion,
+                    answerText = err.userMessage,
+                    error = err.kind.code
+                )
+            }
         }
 
+        val finalErr = lastError ?: GeminiApiError(GeminiErrorKind.UNKNOWN, "Image analysis failed without a response from Gemini.")
         VisionAnalysisResult(
             ok = false,
             question = cleanQuestion,
-            answerText = "Couldn't analyze that image right now. Check your connection or API key.",
-            error = "vision_request_failed"
+            answerText = finalErr.userMessage,
+            error = finalErr.kind.code
         )
     }
 
@@ -201,7 +210,6 @@ class ImageVisionAnalyzer(
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-        private val VISION_MODELS = listOf("gemini-2.5-flash", "gemini-2.0-flash")
         const val DEFAULT_PROMPT = "Explain what is in this image. Read any text (Hindi, Marathi, or English) and answer any question shown."
 
         /**
