@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.jarvis.assistant.ai.AiProviderPreset
+import com.jarvis.assistant.ai.AiProviderStore
 import com.jarvis.assistant.audio.AudioSessionRouter
 import com.jarvis.assistant.data.AppPreferencesStore
 import com.jarvis.assistant.data.JarvisPreferences
@@ -65,6 +67,8 @@ data class JarvisUiState(
     val transientError: String? = null,
     val hasApiKey: Boolean = false,
     val maskedApiKey: String = JarvisPreferences.NOT_SET_LABEL,
+    val activeAiProvider: AiProviderPreset = AiProviderPreset.GEMINI,
+    val activeAiModel: String = AiProviderPreset.GEMINI.defaultModel,
     val selectedVoice: VoiceOption = VoiceOption.DEFAULT,
     val wakeWordEnabled: Boolean = true,
     val wakeLanguageMode: WakeLanguageMode = WakeLanguageMode.EN_US,
@@ -123,6 +127,7 @@ class JarvisController private constructor(context: Context) {
     @Volatile private var screenVisionRequester: (() -> Boolean)? = null
 
     val preferences = JarvisPreferences(appContext)
+    val aiProviderStore = AiProviderStore(appContext, preferences)
     val personalityStore = PersonalityStore(appContext)
     val routineStore = RoutineStore(appContext)
     val noteStore = NoteStore(appContext)
@@ -145,7 +150,7 @@ class JarvisController private constructor(context: Context) {
     )
     val speakerVoiceLock = SpeakerVoiceLock(preferences)
     val gamingModeManager = GamingModeManager(preferences.gamingModeEnabled.value)
-    private val searchRepository = GeminiGroundedSearchRepository(preferences)
+    private val searchRepository = GeminiGroundedSearchRepository(preferences, aiProviderStore)
 
     private val audioRouter = AudioSessionRouter(appContext)
     private val personaRouter = PersonaRouter()
@@ -173,6 +178,7 @@ class JarvisController private constructor(context: Context) {
         executeTool = { name, args -> toolDispatcher.execute(name, args) },
         taskHistoryStore = taskHistoryStore,
         routineStore = routineStore,
+        aiProviderStore = aiProviderStore,
         onStatusHint = { hint ->
             _uiState.update { it.copy(statusText = hint.take(56)) }
         },
@@ -292,9 +298,12 @@ class JarvisController private constructor(context: Context) {
     private fun buildInitialState(): JarvisUiState {
         val active = preferences.activePersona.value
         val profile = personalityStore.profileFor(active)
+        val hasUsableKey = aiProviderStore.hasUsableActiveConfig()
         return JarvisUiState(
-            hasApiKey = preferences.hasStoredApiKey(),
+            hasApiKey = hasUsableKey,
             maskedApiKey = preferences.maskedApiKey.value,
+            activeAiProvider = aiProviderStore.activePreset.value,
+            activeAiModel = aiProviderStore.activeModel.value,
             selectedVoice = profile.voice,
             wakeWordEnabled = preferences.wakeWordEnabled.value,
             wakeLanguageMode = preferences.wakeLanguageMode.value,
@@ -330,7 +339,7 @@ class JarvisController private constructor(context: Context) {
             taskHistoryCount = taskHistoryStore.entries.value.size,
             routineCount = routineStore.routines.value.size,
             wakeServiceStatus = ServiceLogBuffer.status.value,
-            statusText = computeStatusText(OrbState.STANDBY, preferences.hasStoredApiKey(), null)
+            statusText = computeStatusText(OrbState.STANDBY, hasUsableKey, null)
         )
     }
 
@@ -354,7 +363,7 @@ class JarvisController private constructor(context: Context) {
 
     fun refreshSystemState() {
         val notif = JarvisNotificationListenerService.isEnabled(appContext)
-        val hasKey = preferences.hasStoredApiKey()
+        val hasKey = aiProviderStore.hasUsableActiveConfig()
         val active = preferences.activePersona.value
         val profile = personalityStore.profileFor(active)
         _uiState.update { cur ->
@@ -365,6 +374,8 @@ class JarvisController private constructor(context: Context) {
                 notificationListenerEnabled = notif,
                 hasApiKey = hasKey,
                 maskedApiKey = preferences.maskedApiKey.value,
+                activeAiProvider = aiProviderStore.activePreset.value,
+                activeAiModel = aiProviderStore.activeModel.value,
                 selectedVoice = preferences.selectedVoice.value,
                 wakeWordEnabled = preferences.wakeWordEnabled.value,
                 wakeLanguageMode = preferences.wakeLanguageMode.value,
@@ -534,7 +545,7 @@ class JarvisController private constructor(context: Context) {
                 return@launch
             }
             updateUserTranscript(text)
-            if (preferences.hasStoredApiKey()) {
+            if (aiProviderStore.hasUsableActiveConfig()) {
                 val isQuestion = text.contains('?') ||
                     Regex("^(what|who|where|when|why|how|which|tell me|explain|search|find|latest|news|weather|price|score)\\b", RegexOption.IGNORE_CASE)
                         .containsMatchIn(text)
@@ -1007,11 +1018,18 @@ class JarvisController private constructor(context: Context) {
 
     fun saveApiKey(rawKey: String) {
         preferences.saveApiKey(rawKey)
+        aiProviderStore.saveConfig(
+            preset = AiProviderPreset.GEMINI,
+            rawBaseUrl = aiProviderStore.getBaseUrlFor(AiProviderPreset.GEMINI),
+            rawApiKey = rawKey,
+            rawModel = aiProviderStore.getModelFor(AiProviderPreset.GEMINI)
+        )
         refreshSystemState()
     }
 
     fun clearApiKey() {
         preferences.clearApiKey()
+        aiProviderStore.clearApiKey(AiProviderPreset.GEMINI)
         refreshSystemState()
     }
 

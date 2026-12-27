@@ -17,9 +17,15 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -37,6 +43,7 @@ import com.jarvis.assistant.service.JarvisForegroundService
 import com.jarvis.assistant.ui.home.HomeScreen
 import com.jarvis.assistant.ui.orb.OrbConfig
 import com.jarvis.assistant.ui.orb.OrbPreset
+import com.jarvis.assistant.ui.settings.AiProviderSettingsScreen
 import com.jarvis.assistant.ui.settings.ApiKeyEditorScreen
 import com.jarvis.assistant.ui.settings.NotesScreen
 import com.jarvis.assistant.ui.settings.OrbCustomizationScreen
@@ -49,6 +56,7 @@ import com.jarvis.assistant.ui.theme.JarvisTheme
 private enum class JarvisScreen {
     HOME,
     SETTINGS,
+    AI_PROVIDER,
     API_KEY,
     VOICE_PICKER,
     PERSONALITIES,
@@ -388,6 +396,7 @@ private fun JarvisAppContent(
             }
             JarvisScreen.API_KEY,
             JarvisScreen.VOICE_LOCK -> guideSubReturn
+            JarvisScreen.AI_PROVIDER,
             JarvisScreen.VOICE_PICKER,
             JarvisScreen.PERSONALITIES,
             JarvisScreen.MEMORY,
@@ -404,9 +413,20 @@ private fun JarvisAppContent(
     AnimatedContent(
         targetState = screen,
         transitionSpec = {
-            fadeIn(animationSpec = tween(220)) togetherWith fadeOut(animationSpec = tween(180))
+            val springFloat = spring<Float>(
+                dampingRatio = Spring.DampingRatioLowBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
+            val goingHome = targetState == JarvisScreen.HOME
+            if (goingHome) {
+                (fadeIn(tween(200)) + scaleIn(initialScale = 0.96f, animationSpec = springFloat)) togetherWith
+                    (fadeOut(tween(170)) + slideOutHorizontally { it / 6 })
+            } else {
+                (fadeIn(tween(220)) + slideInHorizontally { it / 8 } + scaleIn(initialScale = 0.98f, animationSpec = springFloat)) togetherWith
+                    (fadeOut(tween(160)) + scaleOut(targetScale = 0.98f, animationSpec = springFloat))
+            }
         },
-        label = "jarvis_screen_fade"
+        label = "jarvis_screen_spring"
     ) { current ->
         when (current) {
             JarvisScreen.HOME -> HomeScreen(
@@ -450,6 +470,10 @@ private fun JarvisAppContent(
                     isFirstRunGuide = false
                     screen = JarvisScreen.SETUP_GUIDE
                 },
+                onOpenAiProvider = {
+                    guideSubReturn = JarvisScreen.SETTINGS
+                    screen = JarvisScreen.AI_PROVIDER
+                },
                 onOpenApiKey = {
                     guideSubReturn = JarvisScreen.SETTINGS
                     screen = JarvisScreen.API_KEY
@@ -485,6 +509,12 @@ private fun JarvisAppContent(
                 onOpenNotificationSettings = onOpenNotificationSettings,
                 onTogglePersonaHandoffs = { controller.setPersonaHandoffsEnabled(it) },
                 onOpenBatterySettings = onOpenBatterySettings
+            )
+
+            JarvisScreen.AI_PROVIDER -> AiProviderSettingsScreen(
+                store = controller.aiProviderStore,
+                onSaved = { controller.refreshSystemState() },
+                onBack = { screen = JarvisScreen.SETTINGS }
             )
 
             JarvisScreen.SETUP_GUIDE -> com.jarvis.assistant.ui.settings.SetupGuideScreen(

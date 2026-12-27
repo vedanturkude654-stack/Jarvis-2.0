@@ -2,8 +2,17 @@ package com.jarvis.assistant.planner
 
 import android.net.Uri
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.jarvis.assistant.ai.AiChatMessage
+import com.jarvis.assistant.ai.AiErrorKind
+import com.jarvis.assistant.ai.AiProviderConfig
+import com.jarvis.assistant.ai.AiProviderPreset
+import com.jarvis.assistant.ai.AiProviderRegistry
+import com.jarvis.assistant.ai.AiProviderStore
+import com.jarvis.assistant.ai.AiToolCall
+import com.jarvis.assistant.ai.AiToolDefinition
 import com.jarvis.assistant.data.JarvisPreferences
 import com.jarvis.assistant.live.ToolDeclarations
 import com.jarvis.assistant.network.GeminiApiDiagnostics
@@ -46,6 +55,7 @@ class AgentTaskRunner(
     private val executeTool: suspend (name: String, args: JsonObject) -> ToolOutcome,
     private val taskHistoryStore: TaskHistoryStore? = null,
     private val routineStore: RoutineStore? = null,
+    private val aiProviderStore: AiProviderStore? = null,
     private val onStatusHint: (String) -> Unit = {},
     private val onProgressSpeak: (String) -> Unit = {},
     private val httpClient: OkHttpClient = GeminiApiDiagnostics.buildRestClient()
@@ -71,11 +81,30 @@ class AgentTaskRunner(
             if (cleanGoal.isBlank()) {
                 return@withContext AgentGoalResult(false, "No goal provided.", 0, error = "empty_goal")
             }
-            val apiKey = preferences.getApiKey()
-            if (apiKey.isNullOrBlank()) {
+            val activeCfg: AiProviderConfig? = aiProviderStore?.getActiveConfig()
+            val useOpenAiAdapter = activeCfg != null && activeCfg.provider != AiProviderPreset.GEMINI
+            val apiKey = activeCfg?.apiKey?.takeIf { it.isNotBlank() } ?: preferences.getApiKey()
+            if (useOpenAiAdapter && activeCfg != null) {
+                if (activeCfg.provider.requiresApiKey && activeCfg.apiKey.isBlank()) {
+                    return@withContext AgentGoalResult(
+                        ok = false,
+                        summary = "Add an API key for ${activeCfg.provider.displayName} in Settings -> AI Provider.",
+                        stepsExecuted = 0,
+                        error = "missing_api_key"
+                    )
+                }
+                if (activeCfg.model.isBlank()) {
+                    return@withContext AgentGoalResult(
+                        ok = false,
+                        summary = "Select or type a model ID for ${activeCfg.provider.displayName} in Settings -> AI Provider.",
+                        stepsExecuted = 0,
+                        error = "missing_model"
+                    )
+                }
+            } else if (apiKey.isNullOrBlank()) {
                 return@withContext AgentGoalResult(
                     ok = false,
-                    summary = "Add your Gemini API key in Settings to run Agent Mode tasks.",
+                    summary = "Add an API key in Settings -> AI Provider to run Agent Mode tasks.",
                     stepsExecuted = 0,
                     error = "missing_api_key"
                 )
@@ -90,7 +119,7 @@ class AgentTaskRunner(
             val historySteps = mutableListOf<TaskHistoryStep>()
             val learnableSteps = mutableListOf<RoutineStep>()
             planner.beginPlan(cleanGoal, listOf("Planning steps..."))
-            ServiceLogBuffer.log("agent", "start goal=\"${cleanGoal.take(80)}\"")
+            ServiceLogBuffer.log("agent", "start goal=\"${cleanGoal.take(80)}\" provider=${activeCfg?.provider?.id ?: "gemini"}")
 
             val contents = JsonArray().apply {
                 add(JsonObject().apply {
@@ -115,6 +144,22 @@ class AgentTaskRunner(
             }
 
             val tools = buildAgentToolsArray()
+            val openAiTools = if (useOpenAiAdapter) buildOpenAiToolsList(tools) else emptyList()
+            val goalPromptText = buildString {
+                append("Complete this goal completely end-to-end using direct Android tools first, and safe screen control (inspect_screen, find_and_tap, tap, type_text, scroll, swipe, press_key, wait) whenever needed inside apps.\n")
+                append("Do NOT ask the user between normal steps—pause ONLY for OS permissions, blocked banking/password screens, or mandatory confirmation (sending/calling/deleting/paying).\n")
+                append("First call set_plan(steps) so the user sees your plan on screen, then run each step, check results, and finish with task_done(summary) reporting what was done, what failed, and why.\n")
+                append("Goal: ").append(cleanGoal)
+                if (userConfirmed) {
+                    append("\n(The user has explicitly confirmed performing this sending/calling/deleting/paying action.)")
+                }
+            }
+            val openAiMessages = mutableListOf<AiChatMessage>()
+            if (useOpenAiAdapter) {
+                openAiMessages.add(AiChatMessage(role = "system", content = AGENT_SYSTEM_PROMPT))
+                openAiMessages.add(AiChatMessage(role = "user", content = goalPromptText))
+            }
+
             var stepsExecuted = 0
             var lastTextReply = ""
             var consecutiveErrors = 0
@@ -140,67 +185,125 @@ class AgentTaskRunner(
                     // Inject any mid-run user corrections or changes before the next planning turn.
                     val steered = drainSteering()
                     if (steered.isNotEmpty()) {
-                        contents.add(JsonObject().apply {
-                            addProperty("role", "user")
-                            add("parts", JsonArray().apply {
-                                add(JsonObject().apply {
-                                    addProperty(
-                                        "text",
-                                        "USER UPDATED/CORRECTED THE TASK WHILE RUNNING: ${steered.joinToString(" | ")}. Update the plan if needed and continue."
-                                    )
+                        val steerText = "USER UPDATED/CORRECTED THE TASK WHILE RUNNING: ${steered.joinToString(" | ")}. Update the plan if needed and continue."
+                        if (useOpenAiAdapter) {
+                            openAiMessages.add(AiChatMessage(role = "user", content = steerText))
+                        } else {
+                            contents.add(JsonObject().apply {
+                                addProperty("role", "user")
+                                add("parts", JsonArray().apply {
+                                    add(JsonObject().apply { addProperty("text", steerText) })
                                 })
                             })
-                        })
-                    }
-
-                    val (modelObj, plannerErr) = callPlannerModel(apiKey, contents, tools)
-                    if (modelObj == null) {
-                        val err = plannerErr ?: GeminiApiError(
-                            GeminiErrorKind.UNKNOWN,
-                            "Planner did not receive a valid response from Gemini."
-                        )
-                        consecutiveErrors++
-                        val failFast = err.kind == GeminiErrorKind.INVALID_KEY ||
-                            err.kind == GeminiErrorKind.QUOTA_EXCEEDED ||
-                            err.kind == GeminiErrorKind.NO_INTERNET
-                        if (failFast || consecutiveErrors >= 2) {
-                            val msg = buildReport(
-                                err.userMessage,
-                                doneItems,
-                                failedItems
-                            )
-                            return@withContext finishAndRecord(
-                                goal = cleanGoal,
-                                ok = false,
-                                status = if (doneItems.isNotEmpty()) "partial" else "failed",
-                                summary = msg,
-                                stepsExecuted = stepsExecuted,
-                                doneItems = doneItems,
-                                failedItems = failedItems,
-                                historySteps = historySteps,
-                                error = err.kind.code
-                            )
                         }
-                        delay(500)
-                        continue
                     }
-                    consecutiveErrors = 0
-
-                    val parts = modelObj.getAsJsonArray("parts") ?: JsonArray()
-                    contents.add(JsonObject().apply {
-                        addProperty("role", "model")
-                        add("parts", parts)
-                    })
 
                     val functionCalls = mutableListOf<JsonObject>()
                     val textParts = mutableListOf<String>()
-                    parts.forEach { el ->
-                        val obj = el.asJsonObject
-                        if (obj.has("functionCall")) {
-                            functionCalls.add(obj.getAsJsonObject("functionCall"))
-                        } else if (obj.has("text")) {
-                            val t = obj.get("text")?.asString?.trim().orEmpty()
-                            if (t.isNotEmpty()) textParts.add(t)
+
+                    if (useOpenAiAdapter && activeCfg != null) {
+                        val adapter = AiProviderRegistry.adapterFor(activeCfg.provider)
+                        val chatRes = adapter.chatCompletions(
+                            config = activeCfg,
+                            messages = openAiMessages,
+                            tools = openAiTools
+                        )
+                        if (!chatRes.ok) {
+                            val err = chatRes.error
+                            consecutiveErrors++
+                            val failFast = err?.kind == AiErrorKind.INVALID_KEY ||
+                                err?.kind == AiErrorKind.RATE_LIMITED ||
+                                err?.kind == AiErrorKind.NO_INTERNET
+                            if (failFast || consecutiveErrors >= 2) {
+                                val msg = buildReport(
+                                    err?.userMessage ?: "Planner error from ${activeCfg.provider.displayName}.",
+                                    doneItems,
+                                    failedItems
+                                )
+                                return@withContext finishAndRecord(
+                                    goal = cleanGoal,
+                                    ok = false,
+                                    status = if (doneItems.isNotEmpty()) "partial" else "failed",
+                                    summary = msg,
+                                    stepsExecuted = stepsExecuted,
+                                    doneItems = doneItems,
+                                    failedItems = failedItems,
+                                    historySteps = historySteps,
+                                    error = err?.kind?.code ?: "unknown"
+                                )
+                            }
+                            delay(500)
+                            continue
+                        }
+                        consecutiveErrors = 0
+                        openAiMessages.add(
+                            AiChatMessage(
+                                role = "assistant",
+                                content = chatRes.text,
+                                toolCalls = chatRes.toolCalls
+                            )
+                        )
+                        if (!chatRes.text.isNullOrBlank()) {
+                            textParts.add(chatRes.text)
+                        }
+                        chatRes.toolCalls.forEach { tc: AiToolCall ->
+                            val argsObj = runCatching {
+                                JsonParser.parseString(tc.argumentsJson).asJsonObject
+                            }.getOrElse { JsonObject() }
+                            functionCalls.add(JsonObject().apply {
+                                addProperty("id", tc.id)
+                                addProperty("name", tc.name)
+                                add("args", argsObj)
+                            })
+                        }
+                    } else {
+                        val (modelObj, plannerErr) = callPlannerModel(apiKey.orEmpty(), contents, tools)
+                        if (modelObj == null) {
+                            val err = plannerErr ?: GeminiApiError(
+                                GeminiErrorKind.UNKNOWN,
+                                "Planner did not receive a valid response from Gemini."
+                            )
+                            consecutiveErrors++
+                            val failFast = err.kind == GeminiErrorKind.INVALID_KEY ||
+                                err.kind == GeminiErrorKind.QUOTA_EXCEEDED ||
+                                err.kind == GeminiErrorKind.NO_INTERNET
+                            if (failFast || consecutiveErrors >= 2) {
+                                val msg = buildReport(
+                                    err.userMessage,
+                                    doneItems,
+                                    failedItems
+                                )
+                                return@withContext finishAndRecord(
+                                    goal = cleanGoal,
+                                    ok = false,
+                                    status = if (doneItems.isNotEmpty()) "partial" else "failed",
+                                    summary = msg,
+                                    stepsExecuted = stepsExecuted,
+                                    doneItems = doneItems,
+                                    failedItems = failedItems,
+                                    historySteps = historySteps,
+                                    error = err.kind.code
+                                )
+                            }
+                            delay(500)
+                            continue
+                        }
+                        consecutiveErrors = 0
+
+                        val parts = modelObj.getAsJsonArray("parts") ?: JsonArray()
+                        contents.add(JsonObject().apply {
+                            addProperty("role", "model")
+                            add("parts", parts)
+                        })
+
+                        parts.forEach { el ->
+                            val obj = el.asJsonObject
+                            if (obj.has("functionCall")) {
+                                functionCalls.add(obj.getAsJsonObject("functionCall"))
+                            } else if (obj.has("text")) {
+                                val t = obj.get("text")?.asString?.trim().orEmpty()
+                                if (t.isNotEmpty()) textParts.add(t)
+                            }
                         }
                     }
                     if (textParts.isNotEmpty()) {
@@ -258,16 +361,28 @@ class AgentTaskRunner(
                                 planner.beginPlan(cleanGoal, planned)
                                 onStatusHint("plan ready (${planned.size} steps)")
                             }
-                            responseParts.add(JsonObject().apply {
-                                add("functionResponse", JsonObject().apply {
-                                    if (callId != null) addProperty("id", callId)
-                                    addProperty("name", name)
-                                    add("response", JsonObject().apply {
-                                        addProperty("ok", true)
-                                        addProperty("shown_steps", planned.size)
+                            val planResp = JsonObject().apply {
+                                addProperty("ok", true)
+                                addProperty("shown_steps", planned.size)
+                            }
+                            if (useOpenAiAdapter) {
+                                openAiMessages.add(
+                                    AiChatMessage(
+                                        role = "tool",
+                                        content = planResp.toString(),
+                                        toolCallId = callId,
+                                        name = name
+                                    )
+                                )
+                            } else {
+                                responseParts.add(JsonObject().apply {
+                                    add("functionResponse", JsonObject().apply {
+                                        if (callId != null) addProperty("id", callId)
+                                        addProperty("name", name)
+                                        add("response", planResp)
                                     })
                                 })
-                            })
+                            }
                             continue
                         }
 
@@ -392,19 +507,32 @@ class AgentTaskRunner(
                             historySteps.add(TaskHistoryStep(label, "failed", detail))
                         }
 
-                        responseParts.add(JsonObject().apply {
-                            add("functionResponse", JsonObject().apply {
-                                if (callId != null) addProperty("id", callId)
-                                addProperty("name", name)
-                                add("response", resp)
+                        if (useOpenAiAdapter) {
+                            openAiMessages.add(
+                                AiChatMessage(
+                                    role = "tool",
+                                    content = resp.toString(),
+                                    toolCallId = callId,
+                                    name = name
+                                )
+                            )
+                        } else {
+                            responseParts.add(JsonObject().apply {
+                                add("functionResponse", JsonObject().apply {
+                                    if (callId != null) addProperty("id", callId)
+                                    addProperty("name", name)
+                                    add("response", resp)
+                                })
                             })
-                        })
+                        }
                     }
 
-                    contents.add(JsonObject().apply {
-                        addProperty("role", "user")
-                        add("parts", responseParts)
-                    })
+                    if (!useOpenAiAdapter && responseParts.size() > 0) {
+                        contents.add(JsonObject().apply {
+                            addProperty("role", "user")
+                            add("parts", responseParts)
+                        })
+                    }
                 }
 
                 val limitMsg = buildReport(
@@ -590,6 +718,40 @@ class AgentTaskRunner(
         return JsonArray().apply {
             add(JsonObject().apply { add("functionDeclarations", filtered) })
         }
+    }
+
+    private fun buildOpenAiToolsList(geminiTools: JsonArray): List<AiToolDefinition> {
+        val decls = geminiTools.firstOrNull()?.asJsonObject?.getAsJsonArray("functionDeclarations")
+            ?: return emptyList()
+        return decls.mapNotNull { el ->
+            val obj = el.asJsonObject
+            val name = obj.get("name")?.asString?.trim().orEmpty()
+            if (name.isBlank()) return@mapNotNull null
+            val description = obj.get("description")?.asString.orEmpty()
+            val params = obj.get("parameters")?.let { normalizeSchemaForOpenAi(it) } as? JsonObject
+            AiToolDefinition(name = name, description = description, parameters = params)
+        }
+    }
+
+    /** Recursively lowercases Gemini schema "type" strings ("OBJECT" -> "object") for OpenAI tools. */
+    private fun normalizeSchemaForOpenAi(element: JsonElement): JsonElement = when {
+        element.isJsonObject -> {
+            val out = JsonObject()
+            element.asJsonObject.entrySet().forEach { (k, v) ->
+                if (k == "type" && v.isJsonPrimitive && v.asJsonPrimitive.isString) {
+                    out.addProperty(k, v.asString.lowercase())
+                } else {
+                    out.add(k, normalizeSchemaForOpenAi(v))
+                }
+            }
+            out
+        }
+        element.isJsonArray -> {
+            val out = JsonArray()
+            element.asJsonArray.forEach { out.add(normalizeSchemaForOpenAi(it)) }
+            out
+        }
+        else -> element.deepCopy()
     }
 
     private fun syncPlanSteps(goal: String, labels: List<String>, activeIndex: Int) {

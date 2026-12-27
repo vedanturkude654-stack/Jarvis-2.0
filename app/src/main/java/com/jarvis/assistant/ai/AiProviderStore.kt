@@ -1,0 +1,154 @@
+package com.jarvis.assistant.ai
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import com.jarvis.assistant.data.JarvisPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Persists multi-provider AI settings with per-provider encrypted API keys using Android Keystore
+ * (`EncryptedSharedPreferences` AES-256-GCM / AES-256-SIV). Never hardcodes or logs API keys.
+ */
+class AiProviderStore(
+    context: Context,
+    private val legacyPreferences: JarvisPreferences? = null
+) {
+    private val appContext = context.applicationContext
+    private val plainPrefs: SharedPreferences =
+        appContext.getSharedPreferences(PLAIN_PREFS_NAME, Context.MODE_PRIVATE)
+    private val securePrefs: SharedPreferences = createEncryptedPrefs(appContext)
+
+    private val _activePreset = MutableStateFlow(
+        AiProviderPreset.fromId(plainPrefs.getString(KEY_ACTIVE_PROVIDER, null))
+    )
+    val activePreset: StateFlow<AiProviderPreset> = _activePreset.asStateFlow()
+
+    private val _activeModel = MutableStateFlow(getModelFor(_activePreset.value))
+    val activeModel: StateFlow<String> = _activeModel.asStateFlow()
+
+    private val _activeBaseUrl = MutableStateFlow(getBaseUrlFor(_activePreset.value))
+    val activeBaseUrl: StateFlow<String> = _activeBaseUrl.asStateFlow()
+
+    fun getActiveConfig(): AiProviderConfig {
+        val preset = _activePreset.value
+        return AiProviderConfig(
+            provider = preset,
+            baseUrl = getBaseUrlFor(preset),
+            apiKey = getApiKeyFor(preset),
+            model = getModelFor(preset)
+        )
+    }
+
+    fun getBaseUrlFor(preset: AiProviderPreset): String {
+        val stored = plainPrefs.getString(urlKey(preset), null)?.trim().orEmpty()
+        return AiProviderErrorClassifier.normalizeBaseUrl(stored.ifEmpty { preset.defaultBaseUrl })
+    }
+
+    fun getModelFor(preset: AiProviderPreset): String {
+        val stored = plainPrefs.getString(modelKey(preset), null)?.trim().orEmpty()
+        return stored.ifEmpty { preset.defaultModel }
+    }
+
+    fun getApiKeyFor(preset: AiProviderPreset): String {
+        val stored = runCatching { securePrefs.getString(apiKeySlot(preset), null) }
+            .getOrNull()
+            ?.let(AiProviderErrorClassifier::sanitizeKey)
+            .orEmpty()
+        if (stored.isNotEmpty()) return stored
+        // Reuse existing Gemini key from JarvisPreferences automatically when Gemini is selected.
+        if (preset == AiProviderPreset.GEMINI) {
+            return legacyPreferences?.getApiKey().orEmpty()
+        }
+        return ""
+    }
+
+    fun hasApiKeyFor(preset: AiProviderPreset): Boolean = getApiKeyFor(preset).isNotBlank()
+
+    /** True when the active provider has a valid URL, required key, and model (if non-Gemini). */
+    fun hasUsableActiveConfig(): Boolean {
+        val cfg = getActiveConfig()
+        if (!AiProviderErrorClassifier.isValidHttpUrl(cfg.baseUrl)) return false
+        if (cfg.provider == AiProviderPreset.GEMINI) {
+            return cfg.apiKey.isNotBlank() || (legacyPreferences?.hasStoredApiKey() == true)
+        }
+        if (cfg.model.isBlank()) return false
+        return !cfg.provider.requiresApiKey || cfg.apiKey.isNotBlank()
+    }
+
+    fun maskKey(key: String): String =
+        if (key.isBlank()) "not set" else if (key.length <= 4) "••••" else "••••" + key.takeLast(4)
+
+    fun saveConfig(preset: AiProviderPreset, rawBaseUrl: String, rawApiKey: String?, rawModel: String) {
+        val cleanUrl = AiProviderErrorClassifier.normalizeBaseUrl(
+            rawBaseUrl.ifBlank { preset.defaultBaseUrl }
+        )
+        val cleanModel = rawModel.trim()
+
+        plainPrefs.edit()
+            .putString(KEY_ACTIVE_PROVIDER, preset.id)
+            .putString(urlKey(preset), cleanUrl)
+            .putString(modelKey(preset), cleanModel)
+            .apply()
+
+        if (rawApiKey != null) {
+            val cleanKey = AiProviderErrorClassifier.sanitizeKey(rawApiKey)
+            if (cleanKey.isNotEmpty()) {
+                securePrefs.edit().putString(apiKeySlot(preset), cleanKey).apply()
+                if (preset == AiProviderPreset.GEMINI) {
+                    legacyPreferences?.saveApiKey(cleanKey)
+                }
+            }
+        }
+
+        _activePreset.value = preset
+        _activeBaseUrl.value = cleanUrl
+        _activeModel.value = cleanModel
+        AiProviderErrorClassifier.logInfo("store", "saved provider=${preset.id} model=${cleanModel.ifBlank { "(unset)" }}")
+    }
+
+    fun clearApiKey(preset: AiProviderPreset) {
+        securePrefs.edit().remove(apiKeySlot(preset)).apply()
+        if (preset == AiProviderPreset.GEMINI) {
+            legacyPreferences?.clearApiKey()
+        }
+    }
+
+    private fun urlKey(preset: AiProviderPreset) = "base_url_${preset.id}"
+    private fun modelKey(preset: AiProviderPreset) = "model_${preset.id}"
+    private fun apiKeySlot(preset: AiProviderPreset) = "api_key_${preset.id}"
+
+    companion object {
+        private const val PLAIN_PREFS_NAME = "jarvis_ai_providers"
+        private const val SECURE_PREFS_NAME = "jarvis_ai_providers_secure"
+        private const val KEY_ACTIVE_PROVIDER = "active_provider"
+
+        private fun createEncryptedPrefs(context: Context): SharedPreferences =
+            runCatching {
+                buildEncryptedPrefs(context)
+            }.recoverCatching { err ->
+                AiProviderErrorClassifier.logException("store", "keystore_recovery", err)
+                context.deleteSharedPreferences(SECURE_PREFS_NAME)
+                buildEncryptedPrefs(context)
+            }.getOrElse {
+                // Only reached if device Keystore is completely broken; still never logs values.
+                context.getSharedPreferences(SECURE_PREFS_NAME + "_fallback", Context.MODE_PRIVATE)
+            }
+
+        private fun buildEncryptedPrefs(context: Context): SharedPreferences {
+            val masterKey = MasterKey.Builder(context)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            return EncryptedSharedPreferences.create(
+                context,
+                SECURE_PREFS_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }
+    }
+}

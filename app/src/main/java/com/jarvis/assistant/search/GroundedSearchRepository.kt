@@ -4,6 +4,10 @@ import android.net.Uri
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.jarvis.assistant.ai.AiChatMessage
+import com.jarvis.assistant.ai.AiProviderPreset
+import com.jarvis.assistant.ai.AiProviderRegistry
+import com.jarvis.assistant.ai.AiProviderStore
 import com.jarvis.assistant.data.JarvisPreferences
 import com.jarvis.assistant.network.GeminiApiDiagnostics
 import com.jarvis.assistant.network.GeminiApiError
@@ -45,22 +49,67 @@ object SafeUrlValidator {
 }
 
 /**
- * Real in-app research repository powered by Gemini REST generateContent with Google Search grounding.
- * Uses active Gemini models, x-goog-api-key header auth, secret-redacted Logcat logging, and specific error classification.
+ * Real in-app research repository powered by Gemini REST generateContent with Google Search grounding,
+ * OR any configured OpenAI-compatible provider (Groq, OpenRouter, OpenAI, APInex, Custom) via [AiProviderRegistry].
  */
 class GeminiGroundedSearchRepository(
     private val preferences: JarvisPreferences,
+    private val aiProviderStore: AiProviderStore? = null,
     private val httpClient: OkHttpClient = GeminiApiDiagnostics.buildRestClient()
 ) : GroundedSearchRepository {
 
     override suspend fun search(query: String, language: String): GroundedAnswer =
         withContext(Dispatchers.IO) {
             val cleanQuery = query.trim().ifEmpty { "current news" }
-            val apiKey = preferences.getApiKey()
+
+            // Route non-Gemini providers through the separated OpenAI-compatible adapter layer.
+            val activeCfg = aiProviderStore?.getActiveConfig()
+            if (activeCfg != null && activeCfg.provider != AiProviderPreset.GEMINI) {
+                val adapter = AiProviderRegistry.adapterFor(activeCfg.provider)
+                val langHint = when {
+                    language.startsWith("hi", ignoreCase = true) -> "Reply in natural Hindi."
+                    language.startsWith("mr", ignoreCase = true) -> "Reply in natural Marathi."
+                    language.equals("auto", ignoreCase = true) || language.isBlank() ->
+                        "Reply in the same language as the question (supports English, Hindi, Hinglish, Marathi)."
+                    else -> "Reply in language code: $language."
+                }
+                val result = adapter.chatCompletions(
+                    config = activeCfg,
+                    messages = listOf(
+                        AiChatMessage(
+                            role = "system",
+                            content = "You are Jarvis answering inside a phone app. Give a clear, concise, factual answer (2-5 short sentences, plain text, no markdown bullets). $langHint"
+                        ),
+                        AiChatMessage(role = "user", content = cleanQuery)
+                    )
+                )
+                return@withContext if (result.ok && !result.text.isNullOrBlank()) {
+                    GroundedAnswer(
+                        query = cleanQuery,
+                        answerText = result.text,
+                        sources = emptyList(),
+                        suggestions = listOf("$cleanQuery summary"),
+                        isPlaceholder = false,
+                        notice = "Answered by ${activeCfg.provider.displayName} (${activeCfg.model})."
+                    )
+                } else {
+                    val err = result.error
+                    GroundedAnswer(
+                        query = cleanQuery,
+                        answerText = err?.userMessage ?: "No response from ${activeCfg.provider.displayName}.",
+                        sources = emptyList(),
+                        suggestions = listOf("$cleanQuery summary"),
+                        isPlaceholder = false,
+                        notice = err?.detail?.take(120) ?: err?.kind?.code
+                    )
+                }
+            }
+
+            val apiKey = activeCfg?.apiKey?.takeIf { it.isNotBlank() } ?: preferences.getApiKey()
             if (apiKey.isNullOrBlank()) {
                 return@withContext GroundedAnswer(
                     query = cleanQuery,
-                    answerText = "Add your Gemini API key in Settings so Jarvis can research \"$cleanQuery\" and answer right here.",
+                    answerText = "Add an API key in Settings -> AI Provider so Jarvis can research \"$cleanQuery\" and answer right here.",
                     sources = emptyList(),
                     suggestions = emptyList(),
                     isPlaceholder = true,

@@ -47,6 +47,7 @@ fun SettingsScreen(
     uiState: JarvisUiState,
     onBack: () -> Unit,
     onOpenSetupGuide: () -> Unit,
+    onOpenAiProvider: () -> Unit = {},
     onOpenApiKey: () -> Unit,
     onOpenVoicePicker: () -> Unit,
     onOpenPersonalities: () -> Unit,
@@ -115,8 +116,16 @@ fun SettingsScreen(
                 )
                 HairlineDivider()
 
-                // 1. API Key
-                SettingsNavRow("api key", uiState.maskedApiKey, "settings_api_key_row", onOpenApiKey)
+                // 1. Multi-Provider AI & Gemini Live API Key
+                val providerSummary = buildString {
+                    append(uiState.activeAiProvider.displayName)
+                    if (uiState.activeAiModel.isNotBlank()) {
+                        append(" · ")
+                        append(uiState.activeAiModel.take(20))
+                    }
+                }
+                SettingsNavRow("ai provider", providerSummary, "settings_ai_provider_row", onOpenAiProvider)
+                SettingsNavRow("api key (gemini live)", uiState.maskedApiKey, "settings_api_key_row", onOpenApiKey)
                 HairlineDivider()
 
                 // 2. Voice & Personalities
