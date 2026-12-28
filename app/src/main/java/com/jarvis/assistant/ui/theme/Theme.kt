@@ -65,11 +65,14 @@ fun JarvisTheme(
     liquidGlassEnabled: Boolean = true,
     liquidGlassIntensity: Float = 0.70f,
     hapticFeedbackEnabled: Boolean = true,
+    glassClarityBlurDp: Float = 0f,
+    elasticBounceEnabled: Boolean = true,
+    sfxMuted: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val palette = if (darkTheme) {
         JarvisPalette(
-            background = JarvisColors.Black,
+            background = CrystalObsidianBase,
             foreground = JarvisColors.White,
             secondary = JarvisColors.SecondaryGray,
             hairline = JarvisColors.HairlineDark,
@@ -92,6 +95,19 @@ fun JarvisTheme(
     val glassConfig = androidx.compose.runtime.remember(liquidGlassEnabled, liquidGlassIntensity) {
         LiquidGlassConfig(enabled = liquidGlassEnabled, intensity = liquidGlassIntensity)
     }
+    val crystalConfig = androidx.compose.runtime.remember(
+        liquidGlassEnabled,
+        glassClarityBlurDp,
+        elasticBounceEnabled,
+        sfxMuted
+    ) {
+        CrystalGlassConfig(
+            enabled = liquidGlassEnabled,
+            clarityBlurDp = glassClarityBlurDp,
+            elasticBounceEnabled = elasticBounceEnabled,
+            sfxMuted = sfxMuted
+        )
+    }
 
     if (!view.isInEditMode) {
         SideEffect {
@@ -109,6 +125,7 @@ fun JarvisTheme(
     CompositionLocalProvider(
         LocalJarvisPalette provides palette,
         LocalLiquidGlass provides glassConfig,
+        LocalCrystalGlass provides crystalConfig,
         LocalJarvisHaptics provides haptics
     ) {
         MaterialTheme(

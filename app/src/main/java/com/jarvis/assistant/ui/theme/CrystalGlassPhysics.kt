@@ -1,0 +1,408 @@
+package com.jarvis.assistant.ui.theme
+
+import android.os.Build
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.jarvis.assistant.persona.Persona
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** Deep obsidian canvas base used across all Full Transparent Crystal Glass screens. */
+val CrystalObsidianBase = Color(0xFF05060A)
+
+/** Ultra-transparent glass card fill (0% frost default). */
+val CrystalGlassFill = Color.White.copy(alpha = 0.015f)
+
+@Immutable
+data class CrystalGlassConfig(
+    val enabled: Boolean = true,
+    val clarityBlurDp: Float = 0f,
+    val elasticBounceEnabled: Boolean = true,
+    val sfxMuted: Boolean = false
+)
+
+val LocalCrystalGlass = staticCompositionLocalOf { CrystalGlassConfig() }
+
+@Immutable
+data class PersonaAuraColors(
+    val primary: Color,
+    val secondary: Color,
+    val badgeAccent: Color
+)
+
+/** Dual-tone ambient radial aura palette for each of the 5 personas. */
+fun crystalAuraColorsFor(persona: Persona): PersonaAuraColors = when (persona) {
+    Persona.JARVIS -> PersonaAuraColors(
+        primary = Color(0xFFEF4444),   // Red
+        secondary = Color(0xFF2563EB), // Blue
+        badgeAccent = Color(0xFF38BDF8)
+    )
+    Persona.MAYA -> PersonaAuraColors(
+        primary = Color(0xFFEC4899),   // Magenta
+        secondary = Color(0xFF8B5CF6), // Violet
+        badgeAccent = Color(0xFFF472B6)
+    )
+    Persona.FRIDAY -> PersonaAuraColors(
+        primary = Color(0xFF06B6D4),   // Cyan
+        secondary = Color(0xFF1D4ED8), // Deep Blue
+        badgeAccent = Color(0xFF22D3EE)
+    )
+    Persona.ULTRON -> PersonaAuraColors(
+        primary = Color(0xFFDC2626),   // Crimson
+        secondary = Color(0xFFF59E0B), // Amber
+        badgeAccent = Color(0xFFEF4444)
+    )
+    Persona.VENOM -> PersonaAuraColors(
+        primary = Color(0xFF9333EA),   // Purple
+        secondary = Color(0xFF14B8A6), // Teal
+        badgeAccent = Color(0xFFA855F7)
+    )
+}
+
+/** Shared elastic bounce spring specification matching press squash & release overshoot. */
+val ElasticBounceSpring: SpringSpec<Float> = SpringSpec(
+    dampingRatio = Spring.DampingRatioMediumBouncy,
+    stiffness = Spring.StiffnessMediumLow
+)
+
+/**
+ * Reusable Elastic Squash & Stretch bounce feedback modifier.
+ * - Press down: `scaleX = 1.07f, scaleY = 0.91f` (subtle horizontal squash).
+ * - Release: springs back to `1f, 1f` with bouncy overshoot.
+ */
+fun Modifier.jellyPress(
+    enabled: Boolean = true,
+    role: Role? = null,
+    onClick: () -> Unit
+): Modifier = composed {
+    val cfg = LocalCrystalGlass.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val animateBounce = enabled && cfg.elasticBounceEnabled
+    val scaleX by animateFloatAsState(
+        targetValue = if (isPressed && animateBounce) 1.07f else 1f,
+        animationSpec = ElasticBounceSpring,
+        label = "jelly_scale_x"
+    )
+    val scaleY by animateFloatAsState(
+        targetValue = if (isPressed && animateBounce) 0.91f else 1f,
+        animationSpec = ElasticBounceSpring,
+        label = "jelly_scale_y"
+    )
+    this
+        .graphicsLayer {
+            this.scaleX = scaleX
+            this.scaleY = scaleY
+        }
+        .clickable(
+            enabled = enabled,
+            interactionSource = interactionSource,
+            indication = null,
+            role = role,
+            onClick = onClick
+        )
+}
+
+/** Non-clickable variant for elements using their own clickable/combinedClickable handler. */
+fun Modifier.jellyPressScale(
+    interactionSource: InteractionSource,
+    enabled: Boolean = true
+): Modifier = composed {
+    val cfg = LocalCrystalGlass.current
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val active = enabled && cfg.elasticBounceEnabled
+    val scaleX by animateFloatAsState(
+        targetValue = if (isPressed && active) 1.07f else 1f,
+        animationSpec = ElasticBounceSpring,
+        label = "jelly_ext_scale_x"
+    )
+    val scaleY by animateFloatAsState(
+        targetValue = if (isPressed && active) 0.91f else 1f,
+        animationSpec = ElasticBounceSpring,
+        label = "jelly_ext_scale_y"
+    )
+    this.graphicsLayer {
+        this.scaleX = scaleX
+        this.scaleY = scaleY
+    }
+}
+
+/**
+ * Full Transparent Crystal Glass surface (0% frost default):
+ * - Ultra-transparent fill `Color.White.copy(alpha = 0.015f)`.
+ * - Razor-thin `0.75.dp` top-edge specular gradient border (`0.20f` top -> `0.10f` sides/bottom).
+ * - Optional frosted blur controlled by `clarityBlurDp` (`0.dp..22.dp`).
+ * - Corner radius `20.dp–24.dp`.
+ */
+fun Modifier.crystalGlassCard(
+    shape: Shape = RoundedCornerShape(22.dp),
+    emphasized: Boolean = false,
+    tintColor: Color = Color.Unspecified,
+    borderWidth: Dp = 0.75.dp
+): Modifier = composed {
+    val cfg = LocalCrystalGlass.current
+    val palette = LocalJarvisPalette.current
+    val blurDp = if (cfg.enabled) cfg.clarityBlurDp.coerceIn(0f, 22f) else 0f
+
+    val fillAlpha = when {
+        !palette.isDark -> if (emphasized) 0.14f else 0.08f
+        blurDp > 1f -> (0.015f + (blurDp / 22f) * 0.065f).coerceAtMost(0.08f)
+        emphasized -> 0.035f
+        else -> 0.015f
+    }
+    val baseFill = if (palette.isDark) Color.White.copy(alpha = fillAlpha) else Color.Black.copy(alpha = fillAlpha * 0.5f)
+    val borderTopAlpha = if (emphasized) 0.34f else 0.20f
+    val borderSideAlpha = if (emphasized) 0.16f else 0.10f
+    val borderColor = if (tintColor != Color.Unspecified) tintColor else if (palette.isDark) Color.White else Color.Black
+
+    val borderBrush = Brush.verticalGradient(
+        0.0f to borderColor.copy(alpha = borderTopAlpha),
+        0.35f to borderColor.copy(alpha = borderSideAlpha),
+        1.0f to borderColor.copy(alpha = borderSideAlpha * 0.85f)
+    )
+
+    val topSpecularAlpha = if (palette.isDark) (if (emphasized) 0.08f else 0.045f) else 0.12f
+
+    this
+        .clip(shape)
+        .background(baseFill, shape)
+        .drawWithContent {
+            drawContent()
+            // Subtle top-edge specular sheen without clouding the transparent glass interior.
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.White.copy(alpha = topSpecularAlpha), Color.Transparent),
+                    startY = 0f,
+                    endY = size.height * 0.22f
+                )
+            )
+        }
+        .border(borderWidth, borderBrush, shape)
+}
+
+/**
+ * Full-screen deep obsidian (#05060A) backdrop with a faint architectural micro-grid and a
+ * slowly breathing dual-tone radial ambient aura colored by the active persona.
+ * Applies safe optional frost blur (`Modifier.blur`) on API 31+ when `clarityBlurDp > 0`.
+ * Automatically pauses animation when the app is not visible.
+ */
+@Composable
+fun CrystalGlassBackdrop(
+    persona: Persona,
+    modifier: Modifier = Modifier,
+    auraCenterYFraction: Float = 0.38f,
+    auraFlashAlpha: Float = 0f
+) {
+    val palette = LocalJarvisPalette.current
+    val cfg = LocalCrystalGlass.current
+    val aura = remember(persona) { crystalAuraColorsFor(persona) }
+    val baseBg = if (palette.isDark) CrystalObsidianBase else palette.background
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isVisible by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isVisible = true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isVisible = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    var phase by remember { mutableFloatStateOf(0.4f) }
+    LaunchedEffect(isVisible) {
+        if (!isVisible) return@LaunchedEffect
+        var lastNanos = 0L
+        val radPerSec = ((2.0 * PI) / 18.0).toFloat()
+        val minFrameNs = 33_000_000L // ~30 fps for silky slow drift with low GPU draw
+        while (true) {
+            withFrameNanos { now ->
+                if (lastNanos == 0L) {
+                    lastNanos = now
+                } else if (now - lastNanos >= minFrameNs) {
+                    val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.1f)
+                    phase = (phase + dt * radPerSec) % (2.0 * PI).toFloat()
+                    lastNanos = now
+                }
+            }
+        }
+    }
+
+    val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && cfg.clarityBlurDp > 0.5f) {
+        Modifier.blur((cfg.clarityBlurDp * 0.45f).dp)
+    } else {
+        Modifier
+    }
+
+    Box(modifier = modifier.fillMaxSize().background(baseBg)) {
+        // 1. Dual-tone radial ambient aura behind orb / content.
+        Canvas(modifier = Modifier.fillMaxSize().then(blurModifier)) {
+            val w = size.width
+            val h = size.height
+            val baseR = maxOf(w, h) * 0.54f
+            val boost = (auraFlashAlpha * 0.30f).coerceIn(0f, 0.35f)
+            val a1 = (if (palette.isDark) 0.28f else 0.18f) + boost
+            val a2 = (if (palette.isDark) 0.24f else 0.15f) + boost
+
+            val c1 = Offset(
+                x = w * (0.30f + 0.12f * cos(phase)),
+                y = h * (auraCenterYFraction - 0.06f + 0.05f * sin(phase))
+            )
+            val c2 = Offset(
+                x = w * (0.72f + 0.12f * sin(phase + 1.2f)),
+                y = h * (auraCenterYFraction + 0.08f + 0.05f * cos(phase + 0.8f))
+            )
+
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to aura.primary.copy(alpha = a1),
+                        0.45f to aura.primary.copy(alpha = a1 * 0.42f),
+                        1.0f to Color.Transparent
+                    ),
+                    center = c1,
+                    radius = baseR * 0.90f
+                ),
+                radius = baseR * 0.90f,
+                center = c1
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.0f to aura.secondary.copy(alpha = a2),
+                        0.45f to aura.secondary.copy(alpha = a2 * 0.40f),
+                        1.0f to Color.Transparent
+                    ),
+                    center = c2,
+                    radius = baseR * 0.95f
+                ),
+                radius = baseR * 0.95f,
+                center = c2
+            )
+        }
+
+        // 2. Subtle architectural micro-grid (razor faint so glass stays razor crisp).
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val step = 28.dp.toPx()
+            val lineColor = if (palette.isDark) {
+                Color.White.copy(alpha = 0.026f)
+            } else {
+                Color.Black.copy(alpha = 0.03f)
+            }
+            val stroke = 0.6.dp.toPx()
+            var x = 0f
+            while (x <= size.width) {
+                drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = stroke)
+                x += step
+            }
+            var y = 0f
+            while (y <= size.height) {
+                drawLine(lineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke)
+                y += step
+            }
+        }
+    }
+}
+
+/** Clean inset rounded crystal-glass section card with uppercase header label. */
+@Composable
+fun CrystalGlassInsetSection(
+    header: String,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val palette = LocalJarvisPalette.current
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+    ) {
+        Text(
+            text = header.uppercase(),
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Medium,
+            fontSize = 10.sp,
+            letterSpacing = 1.8.sp,
+            color = palette.foreground.copy(alpha = 0.48f),
+            modifier = Modifier.padding(start = 10.dp, top = 16.dp, bottom = 8.dp)
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .crystalGlassCard(shape = RoundedCornerShape(22.dp))
+        ) {
+            content()
+        }
+    }
+}
+
+/** Razor-thin hairline divider meant for inside inset crystal-glass cards. */
+@Composable
+fun CrystalHairline(modifier: Modifier = Modifier) {
+    val palette = LocalJarvisPalette.current
+    val onePx = with(LocalDensity.current) { 1.toDp() }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .height(onePx)
+            .background(
+                if (palette.isDark) Color.White.copy(alpha = 0.08f)
+                else Color.Black.copy(alpha = 0.08f)
+            )
+    )
+}

@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.service.JarvisUiState
 import com.jarvis.assistant.ui.theme.JarvisStatusStyle
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
+import com.jarvis.assistant.ui.theme.crystalGlassCard
 
 /**
  * Interactive setup checklist and complete feature guide for new users.
@@ -70,70 +71,92 @@ fun SetupGuideScreen(
     ).count { it }
     val totalChecklist = 6
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.background)
-            .windowInsetsPadding(WindowInsets.safeDrawing),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        com.jarvis.assistant.ui.theme.CrystalGlassBackdrop(
+            persona = uiState.activePersona,
+            auraCenterYFraction = 0.20f
+        )
+        val aura = com.jarvis.assistant.ui.theme.crystalAuraColorsFor(uiState.activePersona)
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 600.dp)
-                .weight(1f)
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            SettingsHeader(
-                title = if (isFirstRun) "welcome" else "setup & guide",
-                onBack = if (isFirstRun) onComplete else onBack
-            )
-            HairlineDivider()
-
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .widthIn(max = 600.dp)
                     .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(bottom = 24.dp)
             ) {
-                // Intro & Live readiness meter
+                SettingsHeader(
+                    title = if (isFirstRun) "welcome" else "setup & guide",
+                    onBack = if (isFirstRun) onComplete else onBack
+                )
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(bottom = 24.dp)
                 ) {
-                    Text(
-                        text = "set up jarvis once so wake word, autonomous tasks, in-app research, and crowded-area filtering all work smoothly.",
-                        fontFamily = FontFamily.SansSerif,
-                        fontWeight = FontWeight.Light,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                        color = palette.foreground
-                    )
-                    Text(
-                        text = "$requiredDone of $totalChecklist recommended steps ready",
-                        style = JarvisStatusStyle,
-                        color = palette.secondary
-                    )
-                    Box(
+                    // Live readiness progress bar inside a transparent crystal glass card.
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(2.dp)
-                            .clip(RoundedCornerShape(1.dp))
-                            .background(palette.hairline)
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .crystalGlassCard(shape = RoundedCornerShape(22.dp), emphasized = true)
+                            .padding(horizontal = 18.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "READINESS",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.6.sp,
+                                color = palette.secondary
+                            )
+                            Text(
+                                text = "$requiredDone/$totalChecklist Ready",
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.sp,
+                                letterSpacing = 1.0.sp,
+                                color = aura.badgeAccent
+                            )
+                        }
+                        Text(
+                            text = "Set up Jarvis once so wake word, autonomous tasks, in-app research, and crowded-area filtering all work smoothly.",
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Light,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = palette.foreground
+                        )
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth((requiredDone.toFloat() / totalChecklist).coerceIn(0.05f, 1f))
-                                .height(2.dp)
-                                .background(palette.foreground)
-                        )
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.10f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth((requiredDone.toFloat() / totalChecklist).coerceIn(0.05f, 1f))
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(aura.badgeAccent)
+                            )
+                        }
                     }
-                }
 
-                HairlineDivider()
-                SectionLabel("1. interactive setup")
+                    SectionLabel("1. interactive setup")
 
                 SetupStepRow(
                     title = "gemini api key",
@@ -361,6 +384,7 @@ fun SetupGuideScreen(
                     )
                 }
             }
+        }
         }
     }
 }

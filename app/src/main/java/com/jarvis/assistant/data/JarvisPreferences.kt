@@ -112,6 +112,22 @@ class JarvisPreferences(context: Context) {
     )
     val hapticFeedbackEnabled: StateFlow<Boolean> = _hapticFeedbackEnabled.asStateFlow()
 
+    // Full Transparent Crystal Glass UI: 0.dp pure clear default up to 22.dp frosted blur.
+    private val _glassClarityBlurDp = MutableStateFlow(
+        plainPrefs.getFloat(KEY_GLASS_CLARITY_BLUR_DP, DEFAULT_GLASS_CLARITY_BLUR_DP)
+    )
+    val glassClarityBlurDp: StateFlow<Float> = _glassClarityBlurDp.asStateFlow()
+
+    private val _elasticBounceEnabled = MutableStateFlow(
+        plainPrefs.getBoolean(KEY_ELASTIC_BOUNCE_ENABLED, true)
+    )
+    val elasticBounceEnabled: StateFlow<Boolean> = _elasticBounceEnabled.asStateFlow()
+
+    private val _sfxMuted = MutableStateFlow(
+        plainPrefs.getBoolean(KEY_SFX_MUTED, false)
+    )
+    val sfxMuted: StateFlow<Boolean> = _sfxMuted.asStateFlow()
+
     private val _hasApiKey = MutableStateFlow(hasStoredApiKey())
     val hasApiKey: StateFlow<Boolean> = _hasApiKey.asStateFlow()
 
@@ -260,6 +276,22 @@ class JarvisPreferences(context: Context) {
         _hapticFeedbackEnabled.value = enabled
     }
 
+    fun setGlassClarityBlurDp(blurDp: Float) {
+        val clamped = blurDp.coerceIn(0f, 22f)
+        plainPrefs.edit().putFloat(KEY_GLASS_CLARITY_BLUR_DP, clamped).apply()
+        _glassClarityBlurDp.value = clamped
+    }
+
+    fun setElasticBounceEnabled(enabled: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_ELASTIC_BOUNCE_ENABLED, enabled).apply()
+        _elasticBounceEnabled.value = enabled
+    }
+
+    fun setSfxMuted(muted: Boolean) {
+        plainPrefs.edit().putBoolean(KEY_SFX_MUTED, muted).apply()
+        _sfxMuted.value = muted
+    }
+
     fun isSetupGuideCompleted(): Boolean =
         plainPrefs.getBoolean(KEY_SETUP_GUIDE_COMPLETED, false)
 
@@ -313,6 +345,9 @@ class JarvisPreferences(context: Context) {
         private const val KEY_LIQUID_GLASS_ENABLED = "liquid_glass_enabled"
         private const val KEY_LIQUID_GLASS_INTENSITY = "liquid_glass_intensity"
         private const val KEY_HAPTIC_FEEDBACK_ENABLED = "haptic_feedback_enabled"
+        private const val KEY_GLASS_CLARITY_BLUR_DP = "glass_clarity_blur_dp"
+        private const val KEY_ELASTIC_BOUNCE_ENABLED = "elastic_bounce_enabled"
+        private const val KEY_SFX_MUTED = "sfx_muted"
         private const val KEY_SETUP_GUIDE_COMPLETED = "setup_guide_completed"
         private const val KEY_USER_NAME = "user_name"
         private const val KEY_LANGUAGE = "language"
@@ -320,6 +355,7 @@ class JarvisPreferences(context: Context) {
         private const val DEFAULT_LANGUAGE = "auto"
         const val DEFAULT_VOICE_LOCK_THRESHOLD = 0.62f
         const val DEFAULT_GLASS_INTENSITY = 0.70f
+        const val DEFAULT_GLASS_CLARITY_BLUR_DP = 0f
         const val NOT_SET_LABEL = "not set"
 
         private fun readBuildConfigKeyFallback(): String? = runCatching {

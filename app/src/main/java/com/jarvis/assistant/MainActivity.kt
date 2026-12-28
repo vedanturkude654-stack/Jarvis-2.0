@@ -433,6 +433,7 @@ private fun JarvisAppContent(
                 uiState = uiState,
                 orbConfig = orbConfig,
                 routines = routines,
+                recentTurns = recentTurns,
                 onOrbClick = { controller.onOrbTapped() },
                 onOpenSettings = {
                     guideSubReturn = JarvisScreen.SETTINGS
@@ -448,6 +449,8 @@ private fun JarvisAppContent(
                 onChangeDebugAudio = { controller.setDebugAudioLevel(it) },
                 onTogglePulse = { controller.togglePulseEnabled() },
                 onCyclePersona = { controller.cycleDebugPersona() },
+                onSwitchPersona = { persona -> controller.applyPersonaAtomically(persona) },
+                onToggleSfxMute = { muted -> controller.setSfxMuted(muted) },
                 onTapAnswerSource = { url -> controller.openUserTappedLink(url) },
                 onTapAnswerSuggestion = { suggestion -> controller.runInAppSearch(suggestion) },
                 onDismissAnswer = { controller.dismissLatestAnswer() },
@@ -496,6 +499,9 @@ private fun JarvisAppContent(
                 onToggleTheme = { controller.setDarkTheme(it) },
                 onToggleLiquidGlass = { controller.setLiquidGlassEnabled(it) },
                 onChangeGlassIntensity = { controller.setLiquidGlassIntensity(it) },
+                onChangeGlassClarityBlur = { controller.setGlassClarityBlurDp(it) },
+                onToggleElasticBounce = { controller.setElasticBounceEnabled(it) },
+                onToggleSfxMute = { controller.setSfxMuted(it) },
                 onToggleHapticFeedback = { controller.setHapticFeedbackEnabled(it) },
                 onTogglePersonaAccents = { controller.setPersonaAccentsEnabled(it) },
                 onToggleGamingMode = { controller.setGamingModeEnabled(it) },
@@ -584,6 +590,7 @@ private fun JarvisAppContent(
                 onSaveProfile = { profile -> controller.savePersonalityProfile(profile) },
                 onResetProfile = { persona -> controller.resetPersonalityProfile(persona) },
                 onTestVoice = { profile -> controller.voicePreviewPlayer.previewProfile(profile) },
+                onPlaySfx = { persona -> controller.playPersonaSfxPreview(persona) },
                 onBack = {
                     controller.voicePreviewPlayer.stop()
                     screen = JarvisScreen.SETTINGS

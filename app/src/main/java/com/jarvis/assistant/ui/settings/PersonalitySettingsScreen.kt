@@ -67,6 +67,7 @@ fun PersonalitySettingsScreen(
     onSaveProfile: (PersonalityProfile) -> Unit,
     onResetProfile: (Persona) -> PersonalityProfile,
     onTestVoice: (PersonalityProfile) -> Unit,
+    onPlaySfx: (Persona) -> Unit = {},
     onBack: () -> Unit
 ) {
     val palette = LocalJarvisPalette.current
@@ -76,120 +77,195 @@ fun PersonalitySettingsScreen(
         mutableStateOf(profiles[editingPersona] ?: PersonalityProfile.defaultFor(editingPersona))
     }
     var savedNotice by remember { mutableStateOf<String?>(null) }
+    var previewToken by remember { mutableStateOf(0) }
 
     LaunchedEffect(editingPersona, profiles) {
         draft = profiles[editingPersona] ?: PersonalityProfile.defaultFor(editingPersona)
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.background)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        com.jarvis.assistant.ui.theme.CrystalGlassBackdrop(
+            persona = editingPersona,
+            auraCenterYFraction = 0.25f
+        )
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 600.dp)
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            SettingsHeader(title = "personalities", onBack = onBack)
-            HairlineDivider()
-
             Column(
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 600.dp)
             ) {
-                Text(
-                    text = "Switch in one command (English, Hindi, or Marathi): e.g. \"Maya mode\", \"switch to Friday\", \"माया मोड\", \"फ्रायडे सुरू कर\". Wake word follows the active personality automatically.",
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.Light,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    color = palette.secondary
-                )
+                SettingsHeader(title = "personalities", onBack = onBack)
 
-                Text("select personality", style = JarvisStatusStyle, color = palette.secondary)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Persona.entries.forEach { persona ->
-                        val pName = profiles[persona]?.displayName ?: persona.label
-                        val isSelected = editingPersona == persona
-                        val tag = if (persona == activePersona) "$pName *" else pName
-                        Box(
+                    // Segmented row with colored persona dots + animated mini-orb preview + Play SFX audition.
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color.White.copy(alpha = 0.015f), RoundedCornerShape(22.dp))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
+                            .padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("personality_tab_${persona.id}")
-                                .border(
-                                    onePx,
-                                    if (isSelected) palette.foreground else palette.hairline,
-                                    RoundedCornerShape(24.dp)
-                                )
-                                .background(
-                                    if (isSelected) palette.foreground.copy(alpha = 0.12f) else Color.Transparent,
-                                    RoundedCornerShape(24.dp)
-                                )
-                                .clickable {
-                                    editingPersona = persona
-                                    savedNotice = null
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Persona.entries.forEach { persona ->
+                                val pAura = com.jarvis.assistant.ui.theme.crystalAuraColorsFor(persona)
+                                val pName = profiles[persona]?.displayName ?: persona.label
+                                val isSelected = editingPersona == persona
+                                Row(
+                                    modifier = Modifier
+                                        .heightIn(min = 42.dp)
+                                        .testTag("personality_tab_${persona.id}")
+                                        .border(
+                                            0.75.dp,
+                                            if (isSelected) pAura.badgeAccent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
+                                            CircleShape
+                                        )
+                                        .background(
+                                            if (isSelected) pAura.badgeAccent.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.015f),
+                                            CircleShape
+                                        )
+                                        .clickable {
+                                            editingPersona = persona
+                                            previewToken++
+                                            savedNotice = null
+                                        }
+                                        .padding(horizontal = 13.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .background(pAura.badgeAccent, CircleShape)
+                                    )
+                                    Text(
+                                        text = if (persona == activePersona) "$pName *" else pName,
+                                        style = JarvisStatusStyle,
+                                        color = if (isSelected) palette.foreground else palette.secondary
+                                    )
                                 }
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            }
+                        }
+
+                        // Live animated mini-orb preview of the selected persona.
+                        Box(
+                            modifier = Modifier.size(132.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = tag,
-                                style = JarvisStatusStyle,
-                                color = if (isSelected) palette.foreground else palette.secondary
+                            com.jarvis.assistant.ui.components.PersonaOrbCanvas(
+                                persona = editingPersona,
+                                pulseEnabled = true,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            com.jarvis.assistant.ui.components.PersonaArrivalOverlay(
+                                persona = editingPersona,
+                                triggerToken = previewToken,
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
-                    }
-                }
 
-                // One-tap switch and default personality controls.
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("switch_personality_button")
-                            .border(onePx, palette.foreground, RoundedCornerShape(6.dp))
-                            .clickable { onSwitchNow(editingPersona) }
-                            .padding(horizontal = 10.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (activePersona == editingPersona) "active now" else "switch now",
-                            style = JarvisStatusStyle,
-                            color = palette.foreground
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("set_default_personality_button")
-                            .border(onePx, palette.hairline, RoundedCornerShape(6.dp))
-                            .clickable { onSetDefault(editingPersona) }
-                            .padding(horizontal = 10.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (defaultPersona == editingPersona) "default mode" else "set as default",
-                            style = JarvisStatusStyle,
-                            color = if (defaultPersona == editingPersona) palette.foreground else palette.secondary
-                        )
-                    }
-                }
+                        // Individual Play SFX audition buttons for all 5 personas.
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Persona.entries.forEach { persona ->
+                                val pAura = com.jarvis.assistant.ui.theme.crystalAuraColorsFor(persona)
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 38.dp)
+                                        .testTag("play_sfx_${persona.id}")
+                                        .border(0.75.dp, pAura.badgeAccent.copy(alpha = 0.45f), CircleShape)
+                                        .background(Color.White.copy(alpha = 0.02f), CircleShape)
+                                        .clickable {
+                                            editingPersona = persona
+                                            previewToken++
+                                            onPlaySfx(persona)
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "♪ Play SFX · ${persona.label.replaceFirstChar { it.uppercase() }}",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 9.sp,
+                                        letterSpacing = 0.8.sp,
+                                        color = pAura.badgeAccent
+                                    )
+                                }
+                            }
+                        }
 
-                HairlineDivider()
+                        // One-tap switch and default personality controls.
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 44.dp)
+                                    .testTag("switch_personality_button")
+                                    .border(onePx, palette.foreground, RoundedCornerShape(22.dp))
+                                    .clickable {
+                                        previewToken++
+                                        onSwitchNow(editingPersona)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (activePersona == editingPersona) "active now" else "switch now",
+                                    style = JarvisStatusStyle,
+                                    color = palette.foreground
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 44.dp)
+                                    .testTag("set_default_personality_button")
+                                    .border(onePx, palette.hairline, RoundedCornerShape(22.dp))
+                                    .clickable { onSetDefault(editingPersona) }
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (defaultPersona == editingPersona) "default mode" else "set as default",
+                                    style = JarvisStatusStyle,
+                                    color = if (defaultPersona == editingPersona) palette.foreground else palette.secondary
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Switch in one command (English, Hindi, or Marathi): e.g. \"Maya mode\", \"switch to Friday\", \"माया मोड\", \"फ्रायडे सुरू कर\". Wake word follows the active personality automatically.",
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Light,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = palette.secondary
+                    )
+
+                    HairlineDivider()
 
                 val fieldColors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = palette.foreground,
@@ -439,6 +515,7 @@ fun PersonalitySettingsScreen(
                 }
                 Spacer(modifier = Modifier.height(24.dp))
             }
+        }
         }
     }
 }

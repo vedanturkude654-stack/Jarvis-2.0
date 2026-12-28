@@ -1,8 +1,10 @@
 package com.jarvis.assistant.ui.settings
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,10 +22,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -36,19 +42,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.R
 import com.jarvis.assistant.ui.theme.JarvisStatusStyle
+import com.jarvis.assistant.ui.theme.LocalCrystalGlass
 import com.jarvis.assistant.ui.theme.LocalJarvisHaptics
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 import com.jarvis.assistant.ui.theme.LocalLiquidGlass
-import com.jarvis.assistant.ui.theme.liquidGlassSurface
+import com.jarvis.assistant.ui.theme.crystalGlassCard
+import com.jarvis.assistant.ui.theme.jellyPress
 
-/** True 1px hairline divider matched to the current screen density (softened in Liquid Glass mode). */
+/** True 1px hairline divider matched to the current screen density (softened in crystal glass mode). */
 @Composable
 fun HairlineDivider(modifier: Modifier = Modifier) {
     val palette = LocalJarvisPalette.current
     val glass = LocalLiquidGlass.current
     val onePx = with(LocalDensity.current) { 1.toDp() }
     val dividerColor = if (glass.enabled) {
-        palette.foreground.copy(alpha = if (palette.isDark) 0.12f else 0.10f)
+        palette.foreground.copy(alpha = if (palette.isDark) 0.08f else 0.10f)
     } else {
         palette.hairline
     }
@@ -60,7 +68,7 @@ fun HairlineDivider(modifier: Modifier = Modifier) {
     )
 }
 
-/** Shared top bar with a Liquid Glass back pill and title plus haptic tap feedback. */
+/** Shared top bar with a Crystal Glass back pill, jellyPress bounce, and haptic tap feedback. */
 @Composable
 fun SettingsHeader(
     title: String,
@@ -86,15 +94,15 @@ fun SettingsHeader(
         )
         Box(
             modifier = Modifier
-                .heightIn(min = 44.dp)
+                .heightIn(min = 42.dp)
                 .testTag("back_link")
                 .semantics { contentDescription = backCd }
-                .liquidGlassSurface(shape = RoundedCornerShape(22.dp))
-                .clickable {
+                .crystalGlassCard(shape = RoundedCornerShape(21.dp))
+                .jellyPress {
                     haptics.tap()
                     onBack()
                 }
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 9.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -106,7 +114,7 @@ fun SettingsHeader(
     }
 }
 
-/** Smooth animated Liquid Glass switch with 48.dp touch target and tactile haptic toggle. */
+/** Smooth animated Crystal Glass switch with horizontal elastic thumb stretch (1.28f mid-slide). */
 @Composable
 fun MonochromeSwitch(
     checked: Boolean,
@@ -117,13 +125,25 @@ fun MonochromeSwitch(
 ) {
     val palette = LocalJarvisPalette.current
     val glass = LocalLiquidGlass.current
+    val crystal = LocalCrystalGlass.current
     val haptics = LocalJarvisHaptics.current
     val onePx = with(LocalDensity.current) { 1.toDp() }
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 24.dp else 4.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = 0.72f),
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "switch_thumb"
     )
+    val thumbStretch = remember { Animatable(1f) }
+    LaunchedEffect(checked) {
+        if (crystal.elasticBounceEnabled) {
+            thumbStretch.snapTo(1f)
+            thumbStretch.animateTo(1.28f, tween(90))
+            thumbStretch.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+        } else {
+            thumbStretch.snapTo(1f)
+        }
+    }
+
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
@@ -142,7 +162,11 @@ fun MonochromeSwitch(
                 .height(26.dp)
                 .then(
                     if (glass.enabled) {
-                        Modifier.liquidGlassSurface(shape = CircleShape, emphasized = checked)
+                        Modifier.crystalGlassCard(
+                            shape = CircleShape,
+                            emphasized = checked,
+                            tintColor = if (checked) Color(0xFF38BDF8) else Color.Unspecified
+                        )
                     } else {
                         Modifier
                             .border(onePx, if (checked) palette.foreground else palette.secondary, CircleShape)
@@ -155,6 +179,10 @@ fun MonochromeSwitch(
                 modifier = Modifier
                     .offset(x = thumbOffset)
                     .size(18.dp)
+                    .graphicsLayer {
+                        scaleX = thumbStretch.value
+                        scaleY = 1f / (0.88f + 0.12f * thumbStretch.value)
+                    }
                     .clip(CircleShape)
                     .background(
                         when {
@@ -170,7 +198,7 @@ fun MonochromeSwitch(
     }
 }
 
-/** Pill text action button with 48.dp minimum height, optional Liquid Glass sheen, and haptic tap. */
+/** Pill text action button with elastic jellyPress bounce, crystal glass sheen, and haptic tap. */
 @Composable
 fun PlainTextAction(
     label: String,
@@ -184,20 +212,20 @@ fun PlainTextAction(
     val haptics = LocalJarvisHaptics.current
     Box(
         modifier = modifier
-            .heightIn(min = 46.dp)
+            .heightIn(min = 44.dp)
             .testTag(testTag)
             .then(
                 if (glass.enabled) {
-                    Modifier.liquidGlassSurface(shape = RoundedCornerShape(23.dp), emphasized = emphasized)
+                    Modifier.crystalGlassCard(shape = RoundedCornerShape(22.dp), emphasized = emphasized)
                 } else {
                     Modifier
                 }
             )
-            .clickable {
+            .jellyPress {
                 haptics.tap()
                 onClick()
             }
-            .padding(horizontal = 16.dp, vertical = 11.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(

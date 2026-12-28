@@ -95,6 +95,9 @@ data class JarvisUiState(
     val crowdModeEnabled: Boolean = true,
     val liquidGlassEnabled: Boolean = true,
     val liquidGlassIntensity: Float = JarvisPreferences.DEFAULT_GLASS_INTENSITY,
+    val glassClarityBlurDp: Float = JarvisPreferences.DEFAULT_GLASS_CLARITY_BLUR_DP,
+    val elasticBounceEnabled: Boolean = true,
+    val sfxMuted: Boolean = false,
     val hapticFeedbackEnabled: Boolean = true,
     val batteryUnrestricted: Boolean = false,
     val pulseEnabled: Boolean = true,
@@ -156,6 +159,7 @@ class JarvisController private constructor(context: Context) {
 
     private val audioRouter = AudioSessionRouter(appContext)
     private val failureSpeaker = com.jarvis.assistant.audio.FailureSpeaker(appContext)
+    val personaSfxEngine = com.jarvis.assistant.audio.PersonaSfxEngine()
     private val personaRouter = PersonaRouter()
     private val toolDispatcher = ToolDispatcher(
         context = appContext,
@@ -401,6 +405,9 @@ class JarvisController private constructor(context: Context) {
                 crowdModeEnabled = preferences.crowdModeEnabled.value,
                 liquidGlassEnabled = preferences.liquidGlassEnabled.value,
                 liquidGlassIntensity = preferences.liquidGlassIntensity.value,
+                glassClarityBlurDp = preferences.glassClarityBlurDp.value,
+                elasticBounceEnabled = preferences.elasticBounceEnabled.value,
+                sfxMuted = preferences.sfxMuted.value,
                 hapticFeedbackEnabled = preferences.hapticFeedbackEnabled.value,
                 batteryUnrestricted = isBatteryOptimizationIgnored(),
                 memoryCount = memoryStore.memories.value.size,
@@ -768,6 +775,7 @@ class JarvisController private constructor(context: Context) {
         applyOrbAndVoiceFor(profile)
         // Hot-reload offline wake word grammar immediately without restarting the app.
         wakeWordEngine.reloadForActivePersona()
+        personaSfxEngine.playForPersona(persona, muted = preferences.sfxMuted.value)
         if (activeSession?.isActive() != true) {
             JarvisForegroundService.updateStatus(
                 appContext,
@@ -1079,6 +1087,26 @@ class JarvisController private constructor(context: Context) {
     fun setHapticFeedbackEnabled(enabled: Boolean) {
         preferences.setHapticFeedbackEnabled(enabled)
         _uiState.update { it.copy(hapticFeedbackEnabled = enabled) }
+    }
+
+    fun setGlassClarityBlurDp(blurDp: Float) {
+        val clamped = blurDp.coerceIn(0f, 22f)
+        preferences.setGlassClarityBlurDp(clamped)
+        _uiState.update { it.copy(glassClarityBlurDp = clamped) }
+    }
+
+    fun setElasticBounceEnabled(enabled: Boolean) {
+        preferences.setElasticBounceEnabled(enabled)
+        _uiState.update { it.copy(elasticBounceEnabled = enabled) }
+    }
+
+    fun setSfxMuted(muted: Boolean) {
+        preferences.setSfxMuted(muted)
+        _uiState.update { it.copy(sfxMuted = muted) }
+    }
+
+    fun playPersonaSfxPreview(persona: Persona) {
+        personaSfxEngine.playForPersona(persona, muted = false)
     }
 
     fun setVoice(voice: VoiceOption) {
