@@ -277,6 +277,9 @@ class LiveVoiceSession(
                     val lowered = fullUser.lowercase().trim()
                     if (com.jarvis.assistant.tools.QuickCommandParser.isStopPhrase(lowered)) {
                         toolDispatcher.cancelCurrentTask()
+                        pcmPlayer.interrupt()
+                        stop(playChime = false)
+                        return
                     } else if (isTaskRunning() && text.trim().length >= 3) {
                         onSteerRunningTask(text.trim())
                     }
@@ -451,6 +454,5 @@ class LiveVoiceSession(
         private const val SPEECH_LEVEL_THRESHOLD = 0.08f
         private const val SPEECH_TAIL_MS = 700L
         private const val MAX_RECONNECTS = 2
-        private val STOP_PHRASES = listOf("stop", "cancel", "never mind", "ruk jao", "bas karo", "band karo")
     }
 }

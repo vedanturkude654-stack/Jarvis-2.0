@@ -17,9 +17,15 @@ data class ParsedQuickCommand(
 object QuickCommandParser {
 
     fun isStopPhrase(input: String): Boolean {
-        val lower = input.lowercase().trim()
-        if (lower.isBlank() || lower.length > 32) return false
-        return STOP_PHRASES.any { lower == it || lower.contains(it) }
+        val lower = input.lowercase().trim().replace(Regex("[.!?,।]+$"), "").trim()
+        if (lower.isBlank() || lower.length > 36) return false
+        return STOP_PHRASES.any { phrase ->
+            if (phrase.all { it.code < 128 }) {
+                Regex("\\b${Regex.escape(phrase)}\\b").containsMatchIn(lower)
+            } else {
+                lower == phrase || lower.split(Regex("\\s+")).contains(phrase) || lower.contains(phrase)
+            }
+        }
     }
 
     fun matchRoutine(input: String, routineStore: RoutineStore): JarvisRoutine? =
@@ -66,8 +72,8 @@ object QuickCommandParser {
             return ParsedQuickCommand("set_dnd", JsonObject().apply { addProperty("enabled", false) }, "DND → off")
         }
 
-        // Screen brightness shortcut (e.g. "set brightness to 40%", "brightness 80")
-        val brightMatch = Regex("(?:set\\s+)?brightness\\s+(?:to\\s+)?(\\d{1,3})\\s*%?").find(lower)
+        // Screen brightness shortcut (English, Hindi, Marathi, Hinglish)
+        val brightMatch = Regex("(?:set\\s+)?(?:brightness|ब्राइटनेस|चमक)\\s*(?:to|को|कर|करा)?\\s*(\\d{1,3})\\s*%?").find(lower)
         if (brightMatch != null) {
             val pct = brightMatch.groupValues[1].toIntOrNull()?.coerceIn(1, 100)
             if (pct != null) {
@@ -130,20 +136,20 @@ object QuickCommandParser {
             }
         }
 
-        // Flashlight
-        if (Regex("(flashlight|torch)\\s+(on|enable)").containsMatchIn(lower) ||
-            lower == "turn on flashlight" || lower == "turn on torch"
+        // Flashlight (English, Hindi, Marathi, Hinglish)
+        if (Regex("(flashlight|torch|टॉर्च|फ्लैशलाइट|फ्लॅशलाइट)\\s*(on|enable|chalu|shuru|चालू|सुरू|लावा|जलाओ)").containsMatchIn(lower) ||
+            lower in setOf("turn on flashlight", "turn on torch", "torch chalu karo", "flashlight chalu karo", "टॉर्च चालू कर", "टॉर्च चालू करो")
         ) {
             return ParsedQuickCommand("set_flashlight", JsonObject().apply { addProperty("enabled", true) }, "flashlight on")
         }
-        if (Regex("(flashlight|torch)\\s+(off|disable)").containsMatchIn(lower) ||
-            lower == "turn off flashlight" || lower == "turn off torch"
+        if (Regex("(flashlight|torch|टॉर्च|फ्लैशलाइट|फ्लॅशलाइट)\\s*(off|disable|band|बंद|बन्द|बंद कर|बंद करो)").containsMatchIn(lower) ||
+            lower in setOf("turn off flashlight", "turn off torch", "torch band karo", "flashlight band karo", "टॉर्च बंद कर", "टॉर्च बंद करो")
         ) {
             return ParsedQuickCommand("set_flashlight", JsonObject().apply { addProperty("enabled", false) }, "flashlight off")
         }
 
-        // Volume percentage (e.g. "volume 60", "set ring volume to 30%")
-        val volMatch = Regex("(?:set\\s+)?(?:(media|ring|alarm|call)\\s+)?volume\\s+(?:to\\s+)?(\\d{1,3})\\s*%?").find(lower)
+        // Volume percentage (English, Hindi, Marathi, Hinglish)
+        val volMatch = Regex("(?:set\\s+)?(?:(media|ring|alarm|call)\\s+)?(?:volume|vol|awaz|awaaz|awaj|आवाज|आवाज़|व्हॉल्यूम)\\s*(?:to|को|कर|करा)?\\s*(\\d{1,3})\\s*%?").find(lower)
         if (volMatch != null) {
             val stream = volMatch.groupValues[1].ifBlank { "media" }
             val level = volMatch.groupValues[2].toIntOrNull()?.coerceIn(0, 100) ?: 50
@@ -157,14 +163,14 @@ object QuickCommandParser {
             )
         }
 
-        // Timer (e.g. "timer 5 min", "set a 90 second timer")
-        val timerMatch = Regex("(?:timer|set\\s+(?:a\\s+)?)\\s*(\\d+)\\s*(sec|secs|second|seconds|min|mins|minute|minutes|hr|hour|hours)").find(lower)
-        if (timerMatch != null && (lower.contains("timer") || lower.contains("countdown"))) {
+        // Timer (English, Hindi, Marathi, Hinglish)
+        val timerMatch = Regex("(?:timer|set\\s+(?:a\\s+)?)?\\s*(\\d+)\\s*(sec|secs|second|seconds|min|mins|minute|minutes|hr|hour|hours|सेकंड|मिनट|मिनिट|मिनिटांचा|तास|घंटे)").find(lower)
+        if (timerMatch != null && (lower.contains("timer") || lower.contains("countdown") || lower.contains("टायमर") || lower.contains("टाइमर"))) {
             val value = timerMatch.groupValues[1].toIntOrNull() ?: 0
             val unit = timerMatch.groupValues[2]
             val seconds = when {
-                unit.startsWith("h") -> value * 3600
-                unit.startsWith("m") -> value * 60
+                unit.startsWith("h") || unit == "तास" || unit == "घंटे" -> value * 3600
+                unit.startsWith("m") || unit.startsWith("मिन") -> value * 60
                 else -> value
             }
             if (seconds > 0) {
@@ -203,20 +209,23 @@ object QuickCommandParser {
             )
         }
 
-        // Media transport controls
+        // Media transport controls (English, Hindi, Marathi, Hinglish)
         when (lower) {
-            "pause", "pause music", "pause media" ->
+            "pause", "pause music", "pause media", "gana roko", "गाना रोको", "गाणं थांबव", "पॉज" ->
                 return ParsedQuickCommand("media_control", JsonObject().apply { addProperty("action", "pause") }, "media paused")
-            "resume", "play", "resume music" ->
+            "resume", "play", "resume music", "gana chalao", "गाना चलाओ", "गाणं सुरू कर" ->
                 return ParsedQuickCommand("media_control", JsonObject().apply { addProperty("action", "play") }, "media resumed")
-            "next", "next song", "skip", "skip track" ->
+            "next", "next song", "skip", "skip track", "agla gana", "अगला गाना", "पुढचं गाणं" ->
                 return ParsedQuickCommand("media_control", JsonObject().apply { addProperty("action", "next") }, "next track")
-            "previous", "prev", "previous song" ->
+            "previous", "prev", "previous song", "pichla gana", "पिछला गाना", "मागील गाणं" ->
                 return ParsedQuickCommand("media_control", JsonObject().apply { addProperty("action", "previous") }, "previous track")
         }
 
-        // Battery / phone status
-        if (lower.contains("battery") || lower == "status" || lower == "phone status" || lower == "device status") {
+        // Battery / phone status (English, Hindi, Marathi, Hinglish)
+        if (lower.contains("battery") || lower.contains("बैटरी") || lower.contains("बॅटरी") ||
+            lower == "status" || lower == "phone status" || lower == "device status" ||
+            lower == "फोन स्टेटस" || lower.contains("चार्जिंग")
+        ) {
             return ParsedQuickCommand("get_device_status", JsonObject(), "checking phone status")
         }
 
@@ -253,7 +262,8 @@ object QuickCommandParser {
     }
 
     val STOP_PHRASES = listOf(
-        "stop", "cancel", "never mind", "ruk jao", "bas karo", "band karo",
-        "थांब", "थांबा", "रुक", "बंद कर", "थांबव"
+        "stop", "stop it", "cancel", "never mind",
+        "bas", "bas kar", "bas karo", "ruk", "ruko", "ruk jao", "band karo",
+        "बस", "बस कर", "बस करो", "थांब", "थांबा", "थांबव", "रुक", "रुको", "बंद कर", "बंद करो"
     )
 }

@@ -170,12 +170,16 @@ class JarvisForegroundService : Service() {
             while (isActive) {
                 delay(AUDIO_WATCH_INTERVAL_MS)
                 val controller = JarvisController.get(this@JarvisForegroundService)
-                if (!controller.preferences.wakeWordEnabled.value) continue
+                if (!controller.preferences.wakeWordEnabled.value) {
+                    releaseWakeLockIfHeld()
+                    continue
+                }
                 val busy = controller.isExternalAudioBusy()
                 if (busy) {
                     if (!wasAudioBusy) {
                         wasAudioBusy = true
                         retryJob?.cancel()
+                        releaseWakeLockIfHeld()
                         ServiceLogBuffer.setStatus(WakeServiceStatus.PAUSED, "waiting for call/audio to end")
                         notifyStatus("paused during call")
                     }
@@ -185,6 +189,7 @@ class JarvisForegroundService : Service() {
                     wasAudioBusy = false
                     retryCount = 0
                     retryJob?.cancel()
+                    renewWakeLockOnce()
                     ServiceLogBuffer.log("audio", "call/audio finished; resuming wake listener")
                     notifyStatus(dynamicWakeListeningText())
                     controller.ensureWakeWordRunning()
@@ -202,7 +207,21 @@ class JarvisForegroundService : Service() {
         wakeLockRenewJob = serviceScope.launch {
             while (isActive) {
                 delay(WAKE_LOCK_RENEW_MS)
-                renewWakeLockOnce()
+                val controller = JarvisController.get(this@JarvisForegroundService)
+                if (controller.preferences.wakeWordEnabled.value && !controller.isExternalAudioBusy()) {
+                    renewWakeLockOnce()
+                } else {
+                    releaseWakeLockIfHeld()
+                }
+            }
+        }
+    }
+
+    private fun releaseWakeLockIfHeld() {
+        runCatching {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+                ServiceLogBuffer.log("power", "partial wake lock released (idle/paused)")
             }
         }
     }

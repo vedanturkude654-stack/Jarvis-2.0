@@ -48,10 +48,18 @@ class DeviceToolExecutor(context: Context) {
         }
         return runCatching {
             appContext.startActivity(silentIntent)
-            ok("alarm_set")
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("status", "alarm_intent_sent")
+                addProperty("verified", false)
+                addProperty("message", "Sent alarm request for $hour:${"%02d".format(minute)} to the Clock app.")
+            }
         }.getOrElse {
             val fallback = Intent(silentIntent).apply { putExtra(AlarmClock.EXTRA_SKIP_UI, false) }
-            startIntent(fallback, "alarm_opened")
+            startIntent(fallback, "alarm_opened").apply {
+                addProperty("verified", false)
+                addProperty("message", "Opened Clock app so you can confirm the alarm.")
+            }
         }
     }
 
@@ -66,10 +74,18 @@ class DeviceToolExecutor(context: Context) {
         }
         return runCatching {
             appContext.startActivity(silentIntent)
-            ok("timer_set")
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("status", "timer_intent_sent")
+                addProperty("verified", false)
+                addProperty("message", "Sent ${seconds}s timer request to the Clock app.")
+            }
         }.getOrElse {
             val fallback = Intent(silentIntent).apply { putExtra(AlarmClock.EXTRA_SKIP_UI, false) }
-            startIntent(fallback, "timer_opened")
+            startIntent(fallback, "timer_opened").apply {
+                addProperty("verified", false)
+                addProperty("message", "Opened Clock app so you can start the timer.")
+            }
         }
     }
 
@@ -249,7 +265,13 @@ class DeviceToolExecutor(context: Context) {
         }
         return runCatching {
             appContext.startActivity(mediaIntent)
-            ok("playing_$query")
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("status", "media_search_sent")
+                addProperty("verified", false)
+                addProperty("auto_started", false)
+                addProperty("message", "Sent play request for \"$query\". Confirm playback on screen before saying it is playing.")
+            }
         }.getOrElse {
             val ytIntent = Intent(Intent.ACTION_SEARCH).apply {
                 setPackage("com.google.android.youtube")
@@ -350,7 +372,13 @@ class DeviceToolExecutor(context: Context) {
         val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
         audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
-        return ok("media_$action")
+        return JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("status", "media_key_dispatched")
+            addProperty("action", action)
+            addProperty("verified", false)
+            addProperty("music_active", audio.isMusicActive)
+        }
     }
 
     fun setVolume(args: JsonObject): JsonObject {

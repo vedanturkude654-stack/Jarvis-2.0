@@ -610,7 +610,8 @@ class JarvisAccessibilityService : AccessibilityService() {
 
                 val best = text.ifEmpty { desc }
                 if (best.isNotEmpty() && lines.size < MAX_LINES_PER_WINDOW) {
-                    lines.add(best.take(MAX_LINE_LENGTH))
+                    val safe = com.jarvis.assistant.security.SensitiveTextRedactor.redact(best)
+                    lines.add(safe.take(MAX_LINE_LENGTH))
                 }
 
                 for (i in 0 until node.childCount) {

@@ -273,13 +273,8 @@ class MemoryStore(
         return null
     }
 
-    private fun isSensitiveContent(text: String): Boolean {
-        val lower = text.lowercase()
-        val keywords = listOf("password", "passcode", "pin code", "cvv", "otp", "api key", "aiza", "credit card", "debit card", "bank account", "ssn", "aadhaar")
-        if (keywords.any { lower.contains(it) }) return true
-        // Skip sequences containing 10+ consecutive digits (phone/card/ID numbers).
-        return Regex("\\d{10,}").containsMatchIn(text.replace(" ", "").replace("-", ""))
-    }
+    private fun isSensitiveContent(text: String): Boolean =
+        com.jarvis.assistant.security.SensitiveTextRedactor.containsSensitiveSecret(text)
 
     private fun persistMemories(list: List<MemoryItem>) {
         val dtoList = list.map {

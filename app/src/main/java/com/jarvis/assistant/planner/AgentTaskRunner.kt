@@ -62,8 +62,15 @@ class AgentTaskRunner(
 ) {
     private val steeringQueue = ConcurrentLinkedQueue<String>()
     @Volatile private var running = false
+    @Volatile private var activeHttpCall: okhttp3.Call? = null
 
     fun isRunning(): Boolean = running
+
+    /** Immediately aborts any in-flight planning HTTP request so Stop/"bas" reacts without waiting 35s. */
+    fun cancelActiveRequest() {
+        runCatching { activeHttpCall?.cancel() }
+        activeHttpCall = null
+    }
 
     /** Queues a correction or change from the user while Agent Mode is actively running. */
     fun steer(instruction: String) {
@@ -658,8 +665,10 @@ class AgentTaskRunner(
                 .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
+            val call = httpClient.newCall(req)
+            activeHttpCall = call
             val (candidate, err) = try {
-                httpClient.newCall(req).execute().use { res ->
+                call.execute().use { res ->
                     val raw = res.body?.string().orEmpty()
                     if (!res.isSuccessful) {
                         GeminiApiDiagnostics.logHttpError("agent", model, res.code, raw)
@@ -675,8 +684,13 @@ class AgentTaskRunner(
                     }
                 }
             } catch (e: Throwable) {
+                if (planner.isCancelled()) {
+                    return null to GeminiApiError(GeminiErrorKind.UNKNOWN, "Task cancelled by user.", model = model)
+                }
                 GeminiApiDiagnostics.logException("agent", model, e)
                 null to GeminiApiDiagnostics.classifyThrowable(e, model)
+            } finally {
+                if (activeHttpCall === call) activeHttpCall = null
             }
 
             if (candidate != null) return candidate to null

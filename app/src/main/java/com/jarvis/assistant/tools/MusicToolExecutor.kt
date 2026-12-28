@@ -174,14 +174,21 @@ class MusicToolExecutor(
             }
             val started = runCatching { appContext.startActivity(playIntent); true }.getOrDefault(false)
             if (started) {
+                val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+                val playingNow = audio?.isMusicActive == true
                 return JsonObject().apply {
                     addProperty("ok", true)
-                    addProperty("auto_started", true)
+                    addProperty("auto_started", playingNow)
+                    addProperty("verified", playingNow)
                     addProperty("app", chosen.label)
-                    addProperty("status", "play_requested_in_${chosen.label}")
+                    addProperty("status", if (playingNow) "playing_in_${chosen.label}" else "play_requested_in_${chosen.label}")
                     addProperty(
                         "message",
-                        "Sent play request for \"$cleanQuery\" to ${chosen.label}."
+                        if (playingNow) {
+                            "Playback appears active in ${chosen.label} for \"$cleanQuery\"."
+                        } else {
+                            "Sent play request for \"$cleanQuery\" to ${chosen.label}. Confirm on screen — do NOT claim it is playing yet."
+                        }
                     )
                 }
             }

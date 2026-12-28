@@ -62,11 +62,15 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         if (title.isEmpty() && text.isEmpty()) return null
+        // Never cache or forward OTPs, PINs, passwords, verification codes, or API keys from SMS/WhatsApp/Email.
+        if (com.jarvis.assistant.security.SensitiveTextRedactor.isSensitiveNotification(title, text)) return null
+        val safeTitle = com.jarvis.assistant.security.SensitiveTextRedactor.redact(title)
+        val safeText = com.jarvis.assistant.security.SensitiveTextRedactor.redact(text)
         return CapturedNotification(
             key = sbn.key,
             appPackage = sbn.packageName,
-            title = title.take(80),
-            text = text.take(180),
+            title = safeTitle.take(80),
+            text = safeText.take(180),
             postedAtMs = sbn.postTime
         )
     }

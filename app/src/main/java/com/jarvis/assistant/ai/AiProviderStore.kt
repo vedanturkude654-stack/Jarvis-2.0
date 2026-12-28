@@ -134,8 +134,9 @@ class AiProviderStore(
                 context.deleteSharedPreferences(SECURE_PREFS_NAME)
                 buildEncryptedPrefs(context)
             }.getOrElse {
-                // Only reached if device Keystore is completely broken; still never logs values.
-                context.getSharedPreferences(SECURE_PREFS_NAME + "_fallback", Context.MODE_PRIVATE)
+                // Fail closed: never write API keys unencrypted to disk if Keystore is unavailable.
+                AiProviderErrorClassifier.logInfo("store", "keystore_unavailable_using_ephemeral_memory")
+                InMemorySharedPreferences()
             }
 
         private fun buildEncryptedPrefs(context: Context): SharedPreferences {
@@ -149,6 +150,40 @@ class AiProviderStore(
                 EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
             )
+        }
+    }
+}
+
+/** Fail-closed ephemeral SharedPreferences used only if device Android Keystore is irreparably broken. */
+private class InMemorySharedPreferences : SharedPreferences {
+    private val map = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    override fun getAll(): MutableMap<String, *> = HashMap(map)
+    override fun getString(key: String?, defValue: String?): String? = (map[key] as? String) ?: defValue
+    @Suppress("UNCHECKED_CAST")
+    override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+        (map[key] as? Set<String>)?.toMutableSet() ?: defValues
+    override fun getInt(key: String?, defValue: Int): Int = (map[key] as? Int) ?: defValue
+    override fun getLong(key: String?, defValue: Long): Long = (map[key] as? Long) ?: defValue
+    override fun getFloat(key: String?, defValue: Float): Float = (map[key] as? Float) ?: defValue
+    override fun getBoolean(key: String?, defValue: Boolean): Boolean = (map[key] as? Boolean) ?: defValue
+    override fun contains(key: String?): Boolean = key != null && map.containsKey(key)
+    override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+    override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) = Unit
+    override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+        private val pending = HashMap<String, Any?>()
+        private var clear = false
+        override fun putString(key: String?, value: String?) = apply { if (key != null) pending[key] = value }
+        override fun putStringSet(key: String?, values: MutableSet<String>?) = apply { if (key != null) pending[key] = values?.toSet() }
+        override fun putInt(key: String?, value: Int) = apply { if (key != null) pending[key] = value }
+        override fun putLong(key: String?, value: Long) = apply { if (key != null) pending[key] = value }
+        override fun putFloat(key: String?, value: Float) = apply { if (key != null) pending[key] = value }
+        override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) pending[key] = value }
+        override fun remove(key: String?) = apply { if (key != null) pending[key] = null }
+        override fun clear() = apply { clear = true }
+        override fun commit(): Boolean { apply(); return true }
+        override fun apply() {
+            if (clear) map.clear()
+            pending.forEach { (k, v) -> if (v == null) map.remove(k) else map[k] = v }
         }
     }
 }

@@ -153,6 +153,7 @@ class JarvisController private constructor(context: Context) {
     private val searchRepository = GeminiGroundedSearchRepository(preferences, aiProviderStore)
 
     private val audioRouter = AudioSessionRouter(appContext)
+    private val failureSpeaker = com.jarvis.assistant.audio.FailureSpeaker(appContext)
     private val personaRouter = PersonaRouter()
     private val toolDispatcher = ToolDispatcher(
         context = appContext,
@@ -449,7 +450,7 @@ class JarvisController private constructor(context: Context) {
     fun submitCommand(rawText: String) {
         val text = rawText.trim()
         if (text.isBlank()) return
-        if (QuickCommandParser.isStopPhrase(text) && (agentTaskRunner.isRunning() || taskPlanner.progress.value?.isRunning == true)) {
+        if (QuickCommandParser.isStopPhrase(text)) {
             cancelCurrentTask()
             return
         }
@@ -546,6 +547,10 @@ class JarvisController private constructor(context: Context) {
             }
             updateUserTranscript(text)
             if (aiProviderStore.hasUsableActiveConfig()) {
+                if (!com.jarvis.assistant.audio.FailureSpeaker.isNetworkAvailable(appContext)) {
+                    showTransientError("No internet connection. Check Wi-Fi or mobile data.")
+                    return@launch
+                }
                 val isQuestion = text.contains('?') ||
                     Regex("^(what|who|where|when|why|how|which|tell me|explain|search|find|latest|news|weather|price|score)\\b", RegexOption.IGNORE_CASE)
                         .containsMatchIn(text)
@@ -560,6 +565,9 @@ class JarvisController private constructor(context: Context) {
                         )
                     }
                     updateAssistantTranscript(result.answerText)
+                    if (result.isPlaceholder || result.answerText.contains("HTTP ") || result.answerText.startsWith("No internet")) {
+                        failureSpeaker.speak(result.answerText)
+                    }
                 } else {
                     _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "planning...") }
                     val goalResult = agentTaskRunner.runGoal(text)
@@ -570,8 +578,12 @@ class JarvisController private constructor(context: Context) {
                             statusText = goalResult.summary.lowercase().take(56)
                         )
                     }
+                    if (!goalResult.ok && activeSession?.isActive() != true) {
+                        failureSpeaker.speak(goalResult.summary)
+                    }
                 }
             } else {
+                showTransientError("Add your API key in Settings -> AI Provider first.")
                 runInAppSearch(text)
             }
         }
@@ -579,7 +591,12 @@ class JarvisController private constructor(context: Context) {
 
     fun cancelCurrentTask() {
         toolDispatcher.cancelCurrentTask()
-        showTransientError("task cancelled")
+        agentTaskRunner.cancelActiveRequest()
+        failureSpeaker.stop()
+        if (activeSession?.isActive() == true) {
+            stopActiveSession()
+        }
+        showTransientError("Stopped.", speak = false)
     }
 
     fun dismissTaskProgress() {
@@ -840,7 +857,13 @@ class JarvisController private constructor(context: Context) {
                             statusText = computeStatusText(OrbState.STANDBY, false, null)
                         )
                     }
+                    failureSpeaker.speak("Add your Gemini API key in Settings for live voice.")
                     ServiceLogBuffer.log("session", "blocked: API key missing")
+                    return@withLock
+                }
+                if (!com.jarvis.assistant.audio.FailureSpeaker.isNetworkAvailable(appContext)) {
+                    showTransientError("No internet connection. Check Wi-Fi or mobile data.")
+                    ServiceLogBuffer.log("session", "blocked: offline")
                     return@withLock
                 }
                 if (audioRouter.isExternalCallOrAudioBusy()) {
@@ -1114,10 +1137,25 @@ class JarvisController private constructor(context: Context) {
         return pm.isIgnoringBatteryOptimizations(appContext.packageName)
     }
 
-    fun showTransientError(message: String) {
+    fun showTransientError(message: String, speak: Boolean = true) {
         errorClearJob?.cancel()
-        val cleaned = message.trim().lowercase().take(56)
-        _uiState.update { cur -> cur.copy(transientError = cleaned, statusText = cleaned) }
+        val safeMsg = com.jarvis.assistant.security.SensitiveTextRedactor.redact(message.trim())
+        val statusPreview = safeMsg.lowercase().take(56)
+        _uiState.update { cur ->
+            cur.copy(
+                transientError = statusPreview,
+                statusText = statusPreview,
+                lastAssistantTranscript = if (speak && safeMsg.isNotBlank()) safeMsg.take(180) else cur.lastAssistantTranscript
+            )
+        }
+        if (speak && safeMsg.isNotBlank()) {
+            val session = activeSession
+            if (session != null && session.isActive()) {
+                session.speakShortUpdate(safeMsg)
+            } else {
+                failureSpeaker.speak(safeMsg)
+            }
+        }
         errorClearJob = scope.launch {
             delay(ERROR_DISPLAY_MS)
             _uiState.update { cur ->

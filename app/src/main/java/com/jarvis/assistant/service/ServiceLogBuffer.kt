@@ -39,12 +39,13 @@ object ServiceLogBuffer {
 
     @Synchronized
     fun setStatus(next: WakeServiceStatus, error: String? = null) {
+        val safeError = error?.let { com.jarvis.assistant.security.SensitiveTextRedactor.redact(it) }
         _status.value = next
-        _lastError.value = if (next == WakeServiceStatus.ERROR) error else if (error != null) error else _lastError.value
-        if (next == WakeServiceStatus.RUNNING && error == null) {
+        _lastError.value = if (next == WakeServiceStatus.ERROR) safeError else if (safeError != null) safeError else _lastError.value
+        if (next == WakeServiceStatus.RUNNING && safeError == null) {
             _lastError.value = null
         }
-        val detail = if (!error.isNullOrBlank()) "status=${next.label} ($error)" else "status=${next.label}"
+        val detail = if (!safeError.isNullOrBlank()) "status=${next.label} ($safeError)" else "status=${next.label}"
         append("service", detail)
     }
 
@@ -60,11 +61,12 @@ object ServiceLogBuffer {
 
     private fun append(tag: String, message: String) {
         val ts = synchronized(timeFormat) { timeFormat.format(Date()) }
+        val safe = com.jarvis.assistant.security.SensitiveTextRedactor.redact(message)
         val entry = ServiceLogEntry(
             id = nextId++,
             timestamp = ts,
             tag = tag.take(12),
-            message = message.take(220)
+            message = safe.take(220)
         )
         val current = _entries.value
         _entries.value = (current + entry).takeLast(MAX_ENTRIES)

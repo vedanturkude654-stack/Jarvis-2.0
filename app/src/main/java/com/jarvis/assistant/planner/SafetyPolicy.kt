@@ -23,7 +23,8 @@ object SafetyPolicy {
     private val CONFIRM_ACTION_TOKENS = listOf(
         "send", "post", "publish", "buy", "pay", "checkout", "purchase",
         "book", "reserve", "order", "delete", "remove permanently", "uninstall", "transfer",
-        "पाठवा", "भेजें", "हटवा", "मिटाएं", "खरीदें", "पेमेंट"
+        "call", "bhej", "bhejo", "pathva", "hatva", "delete kar",
+        "पाठवा", "भेजें", "भेजो", "हटवा", "मिटाएं", "डिलीट", "खरीदें", "खरेदी", "पेमेंट", "पे", "पैसे", "बुक", "कॉल", "फोन कर"
     )
 
     private val PERMISSION_DIALOG_PACKAGES = listOf(

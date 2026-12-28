@@ -434,13 +434,16 @@ fun LiquidGlassBackdrop(
         if (!isVisible) return@LaunchedEffect
         var lastNanos = 0L
         val radPerSec = ((2.0 * PI) / 22.0).toFloat()
+        val minFrameNs = 42_000_000L // ~24 fps cap cuts GPU/battery draw on slow-drifting blobs
         while (true) {
             withFrameNanos { now ->
-                if (lastNanos != 0L) {
-                    val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                if (lastNanos == 0L) {
+                    lastNanos = now
+                } else if (now - lastNanos >= minFrameNs) {
+                    val dt = ((now - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.1f)
                     phase = (phase + dt * radPerSec) % (2.0 * PI).toFloat()
+                    lastNanos = now
                 }
-                lastNanos = now
             }
         }
     }
