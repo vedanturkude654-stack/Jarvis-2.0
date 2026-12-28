@@ -765,7 +765,9 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             LiveWaveformBars(
-                                active = uiState.orbState == OrbState.LISTENING || uiState.orbState == OrbState.SPEAKING,
+                                active = uiState.orbState == OrbState.LISTENING ||
+                                    uiState.orbState == OrbState.HEARING_YOU ||
+                                    uiState.orbState == OrbState.SPEAKING,
                                 audioLevel = uiState.audioLevel,
                                 color = aura.badgeAccent,
                                 modifier = Modifier.size(width = 28.dp, height = 18.dp)

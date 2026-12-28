@@ -82,9 +82,9 @@ fun PersonaOrbCanvas(
                     val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
                     last = now
                     val speed = when (state) {
-                        OrbState.THINKING -> 1.8f
+                        OrbState.THINKING, OrbState.WAITING_FOR_REPLY -> 1.8f
                         OrbState.SPEAKING -> 1.45f
-                        OrbState.LISTENING -> 1.25f
+                        OrbState.LISTENING, OrbState.HEARING_YOU -> 1.25f
                         OrbState.STANDBY -> 1.0f
                     }
                     time = (time + dt * speed) % 3600f
@@ -97,8 +97,8 @@ fun PersonaOrbCanvas(
     val aura = remember(persona) { crystalAuraColorsFor(persona) }
     val energy = (audioLevel.coerceIn(0f, 1f) * 0.9f) + when (state) {
         OrbState.SPEAKING -> 0.40f
-        OrbState.LISTENING -> 0.25f
-        OrbState.THINKING -> 0.30f
+        OrbState.LISTENING, OrbState.HEARING_YOU -> 0.28f
+        OrbState.THINKING, OrbState.WAITING_FOR_REPLY -> 0.30f
         OrbState.STANDBY -> 0.0f
     }
 
