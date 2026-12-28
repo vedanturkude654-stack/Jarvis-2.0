@@ -28,6 +28,18 @@ object QuickCommandParser {
         }
     }
 
+    fun isResumePhrase(input: String): Boolean {
+        val lower = input.lowercase().trim().replace(Regex("[.!?,।]+$"), "").trim()
+        if (lower.isBlank() || lower.length > 48) return false
+        return RESUME_PHRASES.any { phrase ->
+            if (phrase.all { it.code < 128 }) {
+                Regex("\\b${Regex.escape(phrase)}\\b").containsMatchIn(lower)
+            } else {
+                lower == phrase || lower.contains(phrase)
+            }
+        }
+    }
+
     fun matchRoutine(input: String, routineStore: RoutineStore): JarvisRoutine? =
         routineStore.findMatch(input)
 
@@ -265,5 +277,12 @@ object QuickCommandParser {
         "stop", "stop it", "cancel", "never mind",
         "bas", "bas kar", "bas karo", "ruk", "ruko", "ruk jao", "band karo",
         "बस", "बस कर", "बस करो", "थांब", "थांबा", "थांबव", "रुक", "रुको", "बंद कर", "बंद करो"
+    )
+
+    val RESUME_PHRASES = listOf(
+        "done", "i'm done", "im done", "finished", "continue", "resume",
+        "go ahead", "proceed", "carry on", "next step",
+        "ho gaya", "kar diya", "aage badho", "chalu rakho", "zala", "jhala", "pudhe ja",
+        "हो गया", "कर दिया", "आगे बढ़ो", "जारी रखो", "झालं", "झाले", "केले", "पुढे जा"
     )
 }

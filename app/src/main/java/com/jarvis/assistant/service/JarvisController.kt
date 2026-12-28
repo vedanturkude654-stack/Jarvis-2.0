@@ -125,6 +125,8 @@ class JarvisController private constructor(context: Context) {
     private var progressClearJob: Job? = null
     @Volatile private var wakeSupervisor: ((reason: String, shouldRetry: Boolean) -> Unit)? = null
     @Volatile private var screenVisionRequester: (() -> Boolean)? = null
+    @Volatile private var pendingPausedGoal: String? = null
+    @Volatile private var pendingPauseReason: String? = null
 
     val preferences = JarvisPreferences(appContext)
     val aiProviderStore = AiProviderStore(appContext, preferences)
@@ -459,6 +461,41 @@ class JarvisController private constructor(context: Context) {
             agentTaskRunner.steer(text)
             return
         }
+        val pausedGoal = pendingPausedGoal
+        if (pausedGoal != null) {
+            val pausedReason = pendingPauseReason ?: "user_step"
+            val isResume = QuickCommandParser.isResumePhrase(text)
+            if (isResume || pausedReason == "missing_details") {
+                pendingPausedGoal = null
+                pendingPauseReason = null
+                updateUserTranscript(text)
+                val resumeCtx = if (pausedReason == "missing_details" && !isResume) {
+                    "User answered your missing-detail question with: \"$text\". Continue the original goal using this detail."
+                } else {
+                    "User completed the $pausedReason step and asked to resume. Inspect the current screen first and continue the goal."
+                }
+                scope.launch {
+                    _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "resuming...") }
+                    val resumed = agentTaskRunner.runGoal(pausedGoal, resumeContext = resumeCtx)
+                    if (resumed.needsUserAction) {
+                        pendingPausedGoal = pausedGoal
+                        pendingPauseReason = resumed.pauseReason ?: "user_step"
+                    }
+                    val reply = resumed.pausePrompt ?: resumed.summary
+                    updateAssistantTranscript(reply)
+                    _uiState.update { cur ->
+                        cur.copy(
+                            orbState = if (activeSession?.isActive() == true) cur.orbState else OrbState.STANDBY,
+                            statusText = reply.lowercase().take(56)
+                        )
+                    }
+                    if ((!resumed.ok || resumed.needsUserAction) && activeSession?.isActive() != true) {
+                        failureSpeaker.speak(reply)
+                    }
+                }
+                return
+            }
+        }
         val customPersonaNames = personalityStore.profiles.value.mapValues { it.value.displayName }
         val requestedPersona = personaRouter.detectRequestedPersona(text, customPersonaNames)
         if (requestedPersona != null && preferences.personaHandoffsEnabled.value) {
@@ -571,15 +608,23 @@ class JarvisController private constructor(context: Context) {
                 } else {
                     _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "planning...") }
                     val goalResult = agentTaskRunner.runGoal(text)
-                    updateAssistantTranscript(goalResult.summary)
+                    if (goalResult.needsUserAction) {
+                        pendingPausedGoal = text
+                        pendingPauseReason = goalResult.pauseReason ?: "user_step"
+                    } else {
+                        pendingPausedGoal = null
+                        pendingPauseReason = null
+                    }
+                    val displaySummary = goalResult.pausePrompt ?: goalResult.summary
+                    updateAssistantTranscript(displaySummary)
                     _uiState.update { cur ->
                         cur.copy(
                             orbState = if (activeSession?.isActive() == true) cur.orbState else OrbState.STANDBY,
-                            statusText = goalResult.summary.lowercase().take(56)
+                            statusText = displaySummary.lowercase().take(56)
                         )
                     }
-                    if (!goalResult.ok && activeSession?.isActive() != true) {
-                        failureSpeaker.speak(goalResult.summary)
+                    if ((!goalResult.ok || goalResult.needsUserAction) && activeSession?.isActive() != true) {
+                        failureSpeaker.speak(displaySummary)
                     }
                 }
             } else {
@@ -590,6 +635,8 @@ class JarvisController private constructor(context: Context) {
     }
 
     fun cancelCurrentTask() {
+        pendingPausedGoal = null
+        pendingPauseReason = null
         toolDispatcher.cancelCurrentTask()
         agentTaskRunner.cancelActiveRequest()
         failureSpeaker.stop()

@@ -21,6 +21,12 @@ class OpenAiCompatibleAdapter(
 ) : AiProviderAdapter {
 
     override val formatId: String = "openai_compatible"
+    @Volatile private var activeCall: okhttp3.Call? = null
+
+    override fun cancelActiveRequest() {
+        runCatching { activeCall?.cancel() }
+        activeCall = null
+    }
 
     override suspend fun chatCompletions(
         config: AiProviderConfig,
@@ -70,8 +76,10 @@ class OpenAiCompatibleAdapter(
         }
 
         val startMs = System.currentTimeMillis()
+        val call = httpClient.newCall(reqBuilder.build())
+        activeCall = call
         try {
-            httpClient.newCall(reqBuilder.build()).execute().use { res ->
+            call.execute().use { res ->
                 val raw = res.body?.string().orEmpty()
                 val latency = System.currentTimeMillis() - startMs
                 if (!res.isSuccessful) {
@@ -91,6 +99,8 @@ class OpenAiCompatibleAdapter(
                 error = AiProviderErrorClassifier.classifyThrowable(err, providerName),
                 latencyMs = System.currentTimeMillis() - startMs
             )
+        } finally {
+            if (activeCall === call) activeCall = null
         }
     }
 

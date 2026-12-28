@@ -601,6 +601,55 @@ class DeviceToolExecutor(context: Context) {
         return startIntent(intent, "calendar_draft_opened")
     }
 
+    /** Enqueues a safe http/https file download into Downloads via Android DownloadManager. */
+    fun downloadFile(args: JsonObject): JsonObject {
+        val rawUrl = args.get("url")?.asString?.trim().orEmpty()
+        val (safe, reason) = SafetyPolicy.isSafeDownloadUrl(rawUrl)
+        if (!safe) {
+            return JsonObject().apply {
+                addProperty("ok", false)
+                addProperty("error", reason ?: "invalid_url")
+                addProperty(
+                    "message",
+                    when (reason) {
+                        "blocked_executable_download" -> "For safety, I won't automatically download apps or executable files."
+                        "blocked_url_scheme" -> "Only http and https downloads are supported."
+                        else -> "Missing or invalid download URL."
+                    }
+                )
+            }
+        }
+        val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return err("invalid_url")
+        val rawFilename = args.get("filename")?.asString?.trim().orEmpty()
+            .ifEmpty { uri.lastPathSegment?.substringBefore('?')?.substringBefore('#').orEmpty() }
+            .ifEmpty { "jarvis_download_${System.currentTimeMillis()}" }
+        val safeName = rawFilename.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
+            .ifBlank { "jarvis_download_${System.currentTimeMillis()}" }
+        return runCatching {
+            val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager
+            val req = android.app.DownloadManager.Request(uri).apply {
+                setTitle(safeName)
+                setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, safeName)
+            }
+            val downloadId = dm.enqueue(req)
+            JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("status", "download_enqueued")
+                addProperty("download_id", downloadId)
+                addProperty("filename", safeName)
+                addProperty("verified", false)
+                addProperty("message", "Started downloading $safeName to Downloads.")
+            }
+        }.getOrElse {
+            JsonObject().apply {
+                addProperty("ok", false)
+                addProperty("error", "download_failed")
+                addProperty("message", "Could not start the download via Android DownloadManager.")
+            }
+        }
+    }
+
     /** Sets screen brightness (0-100%) if WRITE_SETTINGS is granted; otherwise opens the permission screen. */
     fun setScreenBrightness(args: JsonObject): JsonObject {
         val levelPct = args.get("level")?.asInt?.coerceIn(1, 100) ?: return err("missing level")

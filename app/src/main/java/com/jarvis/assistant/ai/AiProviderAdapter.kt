@@ -27,6 +27,9 @@ interface AiProviderAdapter {
     suspend fun listModels(config: AiProviderConfig): AiModelsResult
 
     suspend fun testConnection(config: AiProviderConfig): AiConnectionTestResult
+
+    /** Aborts any in-flight HTTP request so Stop/"bas" cancels immediately. */
+    fun cancelActiveRequest() {}
 }
 
 /** Shared URL normalization, secret redaction, Logcat logging, and HTTP error mapping. */

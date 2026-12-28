@@ -14,6 +14,7 @@ class TaskPlanner {
     private val snapshotCounter = AtomicLong(1L)
     private val cancelled = AtomicBoolean(false)
     private val failCounts = mutableMapOf<String, Int>()
+    private var consecutiveFailures: Int = 0
 
     private val _progress = MutableStateFlow<TaskProgress?>(null)
     val progress: StateFlow<TaskProgress?> = _progress.asStateFlow()
@@ -36,6 +37,7 @@ class TaskPlanner {
     fun reset() {
         cancelled.set(false)
         stepCount = 0
+        consecutiveFailures = 0
         failCounts.clear()
         lastTaskSummary = null
         _progress.value = null
@@ -133,12 +135,23 @@ class TaskPlanner {
     fun recordFailure(actionKey: String): Boolean {
         val count = (failCounts[actionKey] ?: 0) + 1
         failCounts[actionKey] = count
-        return count > MAX_IDENTICAL_FAILURES
+        return count >= MAX_IDENTICAL_FAILURES
     }
 
     @Synchronized
     fun clearFailure(actionKey: String) {
         failCounts.remove(actionKey)
+    }
+
+    @Synchronized
+    fun recordConsecutiveFailure(): Boolean {
+        consecutiveFailures++
+        return consecutiveFailures >= MAX_CONSECUTIVE_FAILURES
+    }
+
+    @Synchronized
+    fun resetConsecutiveFailures() {
+        consecutiveFailures = 0
     }
 
     @Synchronized
@@ -172,5 +185,6 @@ class TaskPlanner {
     companion object {
         const val MAX_STEPS = 40
         const val MAX_IDENTICAL_FAILURES = 2
+        const val MAX_CONSECUTIVE_FAILURES = 2
     }
 }

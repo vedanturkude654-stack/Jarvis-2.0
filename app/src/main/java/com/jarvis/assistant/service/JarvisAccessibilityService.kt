@@ -196,6 +196,19 @@ class JarvisAccessibilityService : AccessibilityService() {
     }
 
     /**
+     * On-demand in-memory screenshot + English/Devanagari OCR fallback for screens whose
+     * Accessibility tree returns no readable text (e.g. WebViews, canvas UIs). Never logs text.
+     */
+    suspend fun captureOcrFallbackText(): ScreenOcrHelper.OcrResult? {
+        val shot = takeScreenshotBitmap() ?: return null
+        return try {
+            ScreenOcrHelper.recognizeEnglishAndDevanagari(shot)
+        } finally {
+            shot.recycle()
+        }
+    }
+
+    /**
      * Captures a numbered interactive snapshot of the top non-Jarvis window (plus visible dialogs)
      * so Agent Mode can tap, long-press, type, scroll, and verify screen changes safely.
      */

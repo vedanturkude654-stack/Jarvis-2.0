@@ -385,6 +385,24 @@ object ToolDeclarations {
                 listOf("text")
             ))
             add(decl(
+                "download_file",
+                "Starts downloading a safe http/https file into the phone's Downloads folder using Android DownloadManager. Refuses APK/executable files.",
+                props(
+                    "url" to strProp("Full http or https download URL."),
+                    "filename" to strProp("Optional filename to save under Downloads.")
+                ),
+                listOf("url")
+            ))
+            add(decl(
+                "ask_user",
+                "Pauses the task and asks the user ONE clear question when required details are missing OR when the user must manually complete an OTP, captcha, password, or payment step.",
+                props(
+                    "question" to strProp("Short, specific question or instruction for the user."),
+                    "reason" to strProp("One of: missing_details, otp, captcha, password, payment.")
+                ),
+                listOf("question")
+            ))
+            add(decl(
                 "draft_email",
                 "Opens the user's email app with a pre-filled draft (recipient, subject, body). Always confirm before sending.",
                 props(
