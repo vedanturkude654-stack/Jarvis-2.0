@@ -67,8 +67,8 @@ fun PersonaArrivalOverlay(
             val p = value
             val flash = if (p < 0.35f) (p / 0.35f) else ((1f - p) / 0.65f).coerceAtLeast(0f)
             onAuraFlash(flash)
-            if (persona == Persona.ULTRON && p in 0.12f..0.52f) {
-                val amp = (1f - ((p - 0.12f) / 0.40f)) * 10f
+            if (persona == Persona.ULTRON && p in 0.1f..0.45f) {
+                val amp = (1f - ((p - 0.1f) / 0.35f)) * 10f
                 val jx = sin(p * 190f) * amp
                 val jy = cos(p * 230f) * amp * 0.65f
                 onJitterChange(jx, jy)
@@ -102,27 +102,28 @@ fun PersonaArrivalOverlay(
             }
         }
 
-        // Arrival badge appearing smoothly during Climax -> Settle.
+        // Glowing monospace arrival badge below the orb fading smoothly across 0.2f..0.85f.
         val badgeAlpha = when {
             p < 0.20f -> 0f
             p < 0.38f -> (p - 0.20f) / 0.18f
-            p > 0.80f -> (1f - p) / 0.20f
-            else -> 1f
+            p <= 0.72f -> 1f
+            p <= 0.85f -> (0.85f - p) / 0.13f
+            else -> 0f
         }.coerceIn(0f, 1f)
 
         if (badgeAlpha > 0.01f) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 6.dp)
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 6.dp)
                     .graphicsLayer {
                         alpha = badgeAlpha
                         val scale = 0.88f + badgeAlpha * 0.12f
                         scaleX = scale
                         scaleY = scale
                     }
-                    .background(Color(0xFF05060A).copy(alpha = 0.55f), CircleShape)
-                    .border(0.75.dp, aura.badgeAccent.copy(alpha = 0.65f), CircleShape)
+                    .background(Color(0xFF05060A).copy(alpha = 0.40f), CircleShape)
+                    .border(0.75.dp, aura.badgeAccent.copy(alpha = 0.72f), CircleShape)
                     .padding(horizontal = 14.dp, vertical = 5.dp)
             ) {
                 Text(
@@ -204,8 +205,8 @@ private fun DrawScope.drawMayaArrival(c: Offset, r: Float, p: Float) {
         end = Offset(sheenX + 120f, size.height),
         strokeWidth = 64f
     )
-    // 14 rising & swaying mini-hearts
-    for (i in 0 until 14) {
+    // 10 rising & swaying mini-hearts
+    for (i in 0 until 10) {
         val seed = i * 1.73f
         val xBase = c.x + sin(seed * 2.1f) * r * 0.95f
         val sway = sin(p * 8f + seed) * r * 0.08f
@@ -263,7 +264,7 @@ private fun DrawScope.drawFridayArrival(c: Offset, r: Float, p: Float) {
     drawLine(cyan.copy(alpha = 0.45f), Offset(scanX, 0f), Offset(scanX, size.height), strokeWidth = 2.2f)
 }
 
-/** 4. ULTRON: 5 jagged crimson glitch tear bars, red bezel flash, inward hex collapse -> shockwave + 14 spark embers. */
+/** 4. ULTRON: 5 jagged crimson glitch tear bars, red bezel flash, inward hex collapse -> shockwave + 12 spark embers. */
 private fun DrawScope.drawUltronArrival(c: Offset, r: Float, p: Float) {
     val red = Color(0xFFEF4444)
     val amber = Color(0xFFF59E0B)
@@ -293,11 +294,11 @@ private fun DrawScope.drawUltronArrival(c: Offset, r: Float, p: Float) {
         close()
     }
     drawPath(path, color = (if (p < 0.35f) red else amber).copy(alpha = (1f - p * 0.7f).coerceIn(0f, 1f)), style = Stroke(3.6f))
-    // 14 flying spark embers
+    // 12 outward-flying spark dots
     if (p >= 0.32f) {
         val sp = (p - 0.32f) / 0.68f
-        for (i in 0 until 14) {
-            val ang = i * (2f * PI.toFloat() / 14f) + 0.15f
+        for (i in 0 until 12) {
+            val ang = i * (2f * PI.toFloat() / 12f) + 0.15f
             val dist = r * (0.35f + sp * (0.9f + (i % 3) * 0.25f))
             val pos = Offset(c.x + cos(ang) * dist, c.y + sin(ang) * dist)
             drawCircle(if (i % 2 == 0) amber else red, radius = (5.5f * (1f - sp)).coerceAtLeast(1.5f), center = pos)

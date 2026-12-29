@@ -537,7 +537,7 @@ private fun ChipItem(
                 if (selected) palette.foreground else palette.hairline,
                 RoundedCornerShape(24.dp)
             )
-            .clickable(onClick = onClick)
+            .jellyPress(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -570,7 +570,7 @@ private fun SwatchRow(
                     .size(48.dp)
                     .testTag("${prefix}_$idx")
                     .semantics { contentDescription = "Select colour swatch $idx" }
-                    .clickable { onSelect(hex) },
+                    .jellyPress { onSelect(hex) },
                 contentAlignment = Alignment.Center
             ) {
                 Box(

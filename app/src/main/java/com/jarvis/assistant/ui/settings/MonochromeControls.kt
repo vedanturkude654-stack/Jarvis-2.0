@@ -48,6 +48,7 @@ import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 import com.jarvis.assistant.ui.theme.LocalLiquidGlass
 import com.jarvis.assistant.ui.theme.crystalGlassCard
 import com.jarvis.assistant.ui.theme.jellyPress
+import com.jarvis.assistant.ui.theme.jellyPressScale
 
 /** True 1px hairline divider matched to the current screen density (softened in crystal glass mode). */
 @Composable
@@ -144,12 +145,18 @@ fun MonochromeSwitch(
         }
     }
 
+    val toggleInteraction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(
         modifier = modifier
             .heightIn(min = 48.dp)
             .testTag(testTag)
             .semantics { contentDescription = contentDescriptionText }
-            .clickable(role = Role.Switch) {
+            .jellyPressScale(toggleInteraction)
+            .clickable(
+                interactionSource = toggleInteraction,
+                indication = null,
+                role = Role.Switch
+            ) {
                 haptics.toggle(!checked)
                 onCheckedChange(!checked)
             }

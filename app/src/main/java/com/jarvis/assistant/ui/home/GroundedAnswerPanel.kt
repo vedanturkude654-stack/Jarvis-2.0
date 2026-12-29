@@ -32,9 +32,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.search.GroundedAnswer
 import com.jarvis.assistant.ui.theme.JarvisStatusStyle
+import com.jarvis.assistant.ui.theme.LocalCrystalGlass
 import com.jarvis.assistant.ui.theme.LocalJarvisHaptics
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
-import com.jarvis.assistant.ui.theme.liquidGlassSurface
+import com.jarvis.assistant.ui.theme.crystalGlassCard
+import com.jarvis.assistant.ui.theme.jellyPress
 
 /** In-app grounded answer card with tappable source links and suggestion chips. Never opens links automatically. */
 @Composable
@@ -48,142 +50,144 @@ fun GroundedAnswerPanel(
     val palette = LocalJarvisPalette.current
     val haptics = LocalJarvisHaptics.current
     val onePx = with(LocalDensity.current) { 1.toDp() }
-    val shape = RoundedCornerShape(18.dp)
+    val glassBlur = LocalCrystalGlass.current.clarityBlurDp.dp
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .liquidGlassSurface(shape = shape, emphasized = true)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    Box(modifier = modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.matchParentSize().crystalGlassCard(cornerRadius = 18.dp, blurDp = glassBlur))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = answer.query,
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Medium,
-                fontSize = 14.sp,
-                color = palette.foreground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Box(
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("dismiss_answer_button")
-                    .semantics { contentDescription = "Dismiss answer" }
-                    .clickable {
-                        haptics.tap()
-                        onDismiss()
-                    }
-                    .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "close",
-                    style = JarvisStatusStyle,
-                    color = palette.secondary
+                    text = answer.query,
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 14.sp,
+                    color = palette.foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
-            }
-        }
-
-        if (!answer.notice.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(onePx, palette.hairline, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-            ) {
-                Text(
-                    text = answer.notice,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    color = palette.secondary,
-                    lineHeight = 14.sp
-                )
-            }
-        }
-
-        Text(
-            text = answer.answerText,
-            fontFamily = FontFamily.SansSerif,
-            fontWeight = FontWeight.Light,
-            fontSize = 15.sp,
-            lineHeight = 21.sp,
-            color = palette.foreground
-        )
-
-        if (answer.sources.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "sources (tap to open)",
-                style = JarvisStatusStyle,
-                color = palette.secondary
-            )
-            answer.sources.forEachIndexed { idx, source ->
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
                         .heightIn(min = 48.dp)
-                        .testTag("answer_source_$idx")
-                        .semantics { contentDescription = "Open source ${source.title}" }
-                        .clickable {
+                        .testTag("dismiss_answer_button")
+                        .semantics { contentDescription = "Dismiss answer" }
+                        .jellyPress {
                             haptics.tap()
-                            onTapSource(source.url)
+                            onDismiss()
                         }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.CenterStart
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = source.title,
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 13.sp,
-                        color = palette.foreground,
-                        textDecoration = TextDecoration.Underline,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = "close",
+                        style = JarvisStatusStyle,
+                        color = palette.secondary
                     )
                 }
             }
-        }
 
-        if (answer.suggestions.isNotEmpty()) {
+            if (!answer.notice.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(onePx, palette.hairline, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = answer.notice,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        color = palette.secondary,
+                        lineHeight = 14.sp
+                    )
+                }
+            }
+
             Text(
-                text = "suggestions",
-                style = JarvisStatusStyle,
-                color = palette.secondary
+                text = answer.answerText,
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Light,
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
+                color = palette.foreground
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                answer.suggestions.forEachIndexed { idx, suggestion ->
+
+            if (answer.sources.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "sources (tap to open)",
+                    style = JarvisStatusStyle,
+                    color = palette.secondary
+                )
+                answer.sources.forEachIndexed { idx, source ->
                     Box(
                         modifier = Modifier
+                            .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .testTag("answer_suggestion_$idx")
-                            .liquidGlassSurface(shape = RoundedCornerShape(24.dp))
-                            .clickable {
+                            .testTag("answer_source_$idx")
+                            .semantics { contentDescription = "Open source ${source.title}" }
+                            .jellyPress {
                                 haptics.tap()
-                                onTapSuggestion(suggestion)
+                                onTapSource(source.url)
                             }
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.CenterStart
                     ) {
                         Text(
-                            text = suggestion,
+                            text = source.title,
                             fontFamily = FontFamily.SansSerif,
-                            fontSize = 12.sp,
-                            color = palette.foreground
+                            fontSize = 13.sp,
+                            color = palette.foreground,
+                            textDecoration = TextDecoration.Underline,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+            }
+
+            if (answer.suggestions.isNotEmpty()) {
+                Text(
+                    text = "suggestions",
+                    style = JarvisStatusStyle,
+                    color = palette.secondary
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    answer.suggestions.forEachIndexed { idx, suggestion ->
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("answer_suggestion_$idx")
+                                .jellyPress {
+                                    haptics.tap()
+                                    onTapSuggestion(suggestion)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(modifier = Modifier.matchParentSize().crystalGlassCard(cornerRadius = 24.dp, blurDp = glassBlur))
+                            Text(
+                                text = suggestion,
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 12.sp,
+                                color = palette.foreground,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            )
+                        }
                     }
                 }
             }

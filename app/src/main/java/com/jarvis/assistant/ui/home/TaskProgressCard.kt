@@ -32,9 +32,11 @@ import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.planner.StepState
 import com.jarvis.assistant.planner.TaskProgress
 import com.jarvis.assistant.ui.theme.JarvisStatusStyle
+import com.jarvis.assistant.ui.theme.LocalCrystalGlass
 import com.jarvis.assistant.ui.theme.LocalJarvisHaptics
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
-import com.jarvis.assistant.ui.theme.liquidGlassSurface
+import com.jarvis.assistant.ui.theme.crystalGlassCard
+import com.jarvis.assistant.ui.theme.jellyPress
 
 /** Compact scrollable live step-by-step progress card shown during routines or batch commands. */
 @Composable
@@ -46,7 +48,7 @@ fun TaskProgressCard(
 ) {
     val palette = LocalJarvisPalette.current
     val haptics = LocalJarvisHaptics.current
-    val shape = RoundedCornerShape(18.dp)
+    val glassBlur = LocalCrystalGlass.current.clarityBlurDp.dp
     val animatedFraction by animateFloatAsState(
         targetValue = progress.fraction,
         animationSpec = tween(durationMillis = 280),
@@ -63,66 +65,66 @@ fun TaskProgressCard(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("task_progress_card")
-            .liquidGlassSurface(shape = shape, emphasized = progress.isRunning)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    Box(modifier = modifier.fillMaxWidth().testTag("task_progress_card")) {
+        Box(modifier = Modifier.matchParentSize().crystalGlassCard(cornerRadius = 18.dp, blurDp = glassBlur))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = progress.goal.lowercase(),
-                    style = JarvisStatusStyle,
-                    color = palette.foreground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val statusLabel = when {
-                    progress.cancelled -> "cancelled"
-                    progress.isRunning -> "step ${(progress.completedCount + 1).coerceAtMost(progress.steps.size)} of ${progress.steps.size}"
-                    else -> progress.summary ?: "done"
-                }
-                Text(
-                    text = statusLabel,
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.Light,
-                    fontSize = 12.sp,
-                    color = palette.secondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .heightIn(min = 38.dp)
-                    .testTag(if (progress.isRunning) "cancel_task_button" else "dismiss_task_button")
-                    .clickable {
-                        if (progress.isRunning) {
-                            haptics.confirm()
-                            onCancel()
-                        } else {
-                            haptics.tap()
-                            onDismiss()
-                        }
-                    }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (progress.isRunning) "stop / थांब" else "done",
-                    style = JarvisStatusStyle,
-                    color = if (progress.isRunning) palette.foreground else palette.secondary
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = progress.goal.lowercase(),
+                        style = JarvisStatusStyle,
+                        color = palette.foreground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val statusLabel = when {
+                        progress.cancelled -> "cancelled"
+                        progress.isRunning -> "step ${(progress.completedCount + 1).coerceAtMost(progress.steps.size)} of ${progress.steps.size}"
+                        else -> progress.summary ?: "done"
+                    }
+                    Text(
+                        text = statusLabel,
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Light,
+                        fontSize = 12.sp,
+                        color = palette.secondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 38.dp)
+                        .testTag(if (progress.isRunning) "cancel_task_button" else "dismiss_task_button")
+                        .jellyPress {
+                            if (progress.isRunning) {
+                                haptics.confirm()
+                                onCancel()
+                            } else {
+                                haptics.tap()
+                                onDismiss()
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (progress.isRunning) "stop / थांब" else "done",
+                        style = JarvisStatusStyle,
+                        color = if (progress.isRunning) palette.foreground else palette.secondary
+                    )
+                }
             }
-        }
 
         Box(
             modifier = Modifier
@@ -194,4 +196,5 @@ fun TaskProgressCard(
             }
         }
     }
+}
 }

@@ -564,7 +564,8 @@ fun HomeScreen(
                         }
                     }
 
-                    // Quick voice-trigger strip: 5 persona pills + compact History pill.
+                    // Quick voice-trigger strip: 5 persona pills + compact History pill (pure transparent crystal glass).
+                    val glassBlur = uiState.glassClarityBlurDp.dp
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -575,76 +576,92 @@ fun HomeScreen(
                         Persona.entries.forEach { persona ->
                             val selected = uiState.activePersona == persona
                             val pDot = personaDotColor(persona)
-                            Row(
+                            Box(
                                 modifier = Modifier
                                     .heightIn(min = 34.dp)
                                     .testTag("persona_pill_${persona.id}")
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (selected) Color(0xFF0C223A).copy(alpha = 0.55f)
-                                        else Color.White.copy(alpha = 0.025f)
-                                    )
-                                    .border(
-                                        width = if (selected) 1.dp else 0.75.dp,
-                                        color = if (selected) Color(0xFF38BDF8).copy(alpha = 0.90f)
-                                        else Color.White.copy(alpha = 0.14f),
-                                        shape = CircleShape
-                                    )
                                     .jellyPress {
                                         haptics.confirm()
                                         onSwitchPersona(persona)
-                                    }
-                                    .padding(horizontal = 13.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(pDot)
+                                        .matchParentSize()
+                                        .crystalGlassCard(
+                                            cornerRadius = 999.dp,
+                                            blurDp = glassBlur,
+                                            topHighlightAlpha = if (selected) 0.42f else 0.22f
+                                        )
+                                        .then(
+                                            if (selected) Modifier.border(1.dp, pDot.copy(alpha = 0.85f), CircleShape)
+                                            else Modifier
+                                        )
                                 )
-                                Text(
-                                    text = persona.label.replaceFirstChar { it.uppercase() },
-                                    fontFamily = FontFamily.SansSerif,
-                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-                                    fontSize = 12.sp,
-                                    maxLines = 1,
-                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.72f)
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(pDot)
+                                    )
+                                    Text(
+                                        text = persona.label.replaceFirstChar { it.uppercase() },
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        color = if (selected) Color.White else Color.White.copy(alpha = 0.72f)
+                                    )
+                                }
                             }
                         }
 
-                        Row(
+                        Box(
                             modifier = Modifier
                                 .heightIn(min = 34.dp)
                                 .testTag("persona_strip_history_pill")
-                                .clip(CircleShape)
-                                .background(if (historyOpen) Color(0xFF0C223A).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.025f))
-                                .border(
-                                    width = if (historyOpen) 1.dp else 0.75.dp,
-                                    color = if (historyOpen) Color(0xFF38BDF8).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
-                                    shape = CircleShape
-                                )
                                 .jellyPress {
                                     haptics.tap()
                                     historyOpen = !historyOpen
-                                }
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                },
+                            contentAlignment = Alignment.Center
                         ) {
-                            HistoryIcon(
-                                color = if (historyOpen) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.72f),
-                                modifier = Modifier.size(13.dp)
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .crystalGlassCard(
+                                        cornerRadius = 999.dp,
+                                        blurDp = glassBlur,
+                                        topHighlightAlpha = if (historyOpen) 0.42f else 0.22f
+                                    )
+                                    .then(
+                                        if (historyOpen) Modifier.border(1.dp, aura.badgeAccent.copy(alpha = 0.85f), CircleShape)
+                                        else Modifier
+                                    )
                             )
-                            Text(
-                                text = "History",
-                                fontFamily = FontFamily.SansSerif,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                color = if (historyOpen) Color.White else Color.White.copy(alpha = 0.72f)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                HistoryIcon(
+                                    color = if (historyOpen) aura.badgeAccent else Color.White.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "History",
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    color = if (historyOpen) Color.White else Color.White.copy(alpha = 0.72f)
+                                )
+                            }
                         }
                     }
 
@@ -656,6 +673,7 @@ fun HomeScreen(
                         PreviewDockTile(
                             label = "Camera",
                             emphasized = false,
+                            blurDp = glassBlur,
                             testTag = "home_vision_camera",
                             onClick = onTakePhoto,
                             modifier = Modifier.weight(1f)
@@ -664,6 +682,7 @@ fun HomeScreen(
                         PreviewDockTile(
                             label = "Gallery",
                             emphasized = false,
+                            blurDp = glassBlur,
                             testTag = "home_vision_gallery",
                             onClick = onPickImage,
                             modifier = Modifier.weight(1f)
@@ -672,6 +691,7 @@ fun HomeScreen(
                         PreviewDockTile(
                             label = if (uiState.screenVisionActive) "Stop" else "Screen",
                             emphasized = uiState.screenVisionActive,
+                            blurDp = glassBlur,
                             testTag = "home_vision_screen",
                             onClick = onToggleScreenVision,
                             modifier = Modifier.weight(1f)
@@ -680,6 +700,7 @@ fun HomeScreen(
                         PreviewDockTile(
                             label = "Morning",
                             emphasized = false,
+                            blurDp = glassBlur,
                             testTag = "home_routine_${morningRoutine?.id ?: "morning"}",
                             onClick = {
                                 if (morningRoutine != null) onRunRoutine(morningRoutine)
@@ -691,6 +712,7 @@ fun HomeScreen(
                         PreviewDockTile(
                             label = "Focus",
                             emphasized = false,
+                            blurDp = glassBlur,
                             testTag = "home_routine_${focusRoutine?.id ?: "focus"}",
                             onClick = {
                                 if (focusRoutine != null) onRunRoutine(focusRoutine)
@@ -701,7 +723,7 @@ fun HomeScreen(
                     }
                 }
 
-                // Single unified full-width glass prompt bar with direct input + right-side live 5-bar waveform + blue gradient Mic/Send/Stop button.
+                // Single unified full-width crystal-glass prompt capsule + right-side live 5-bar waveform + blue gradient Mic/Send/Stop button.
                 if (!uiState.debugVisible) {
                     val taskRunning = uiState.taskProgress?.isRunning == true
                     val hasDraftText = commandText.isNotBlank()
@@ -709,18 +731,26 @@ fun HomeScreen(
                         taskRunning -> "correct task or type 'bas'..."
                         else -> "ask or command... (try 'switch to venom')"
                     }
+                    val capsuleBlur = uiState.glassClarityBlurDp.dp
 
-                    Row(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 54.dp)
                             .testTag("toggle_command_input")
-                            .clip(RoundedCornerShape(28.dp))
-                            .background(Color.White.copy(alpha = 0.03f))
-                            .border(0.85.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(28.dp))
-                            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .crystalGlassCard(cornerRadius = 28.dp, blurDp = capsuleBlur)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 54.dp)
+                                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                         Box(
                             modifier = Modifier.weight(1f),
                             contentAlignment = Alignment.CenterStart
@@ -814,12 +844,14 @@ fun HomeScreen(
                                 else -> MicOutlineIcon(Color.White, Modifier.size(18.dp))
                             }
                         }
+                        }
                     }
                 }
             }
         }
 
         // Slide-up translucent History drawer with spring-based vertical stretch/slide-in (drawerStretchUp).
+        val sheetBlur = uiState.glassClarityBlurDp.dp
         AnimatedVisibility(
             visible = historyOpen,
             enter = if (uiState.elasticBounceEnabled) {
@@ -845,14 +877,14 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.48f))
+                    .background(Color.Black.copy(alpha = 0.36f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) { historyOpen = false },
                 contentAlignment = Alignment.BottomCenter
             ) {
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 600.dp)
@@ -860,85 +892,100 @@ fun HomeScreen(
                         .windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                         .testTag("history_bottom_sheet")
-                        .crystalGlassCard(shape = RoundedCornerShape(24.dp), emphasized = true)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         ) {}
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .width(36.dp)
-                            .height(3.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.25f))
+                            .matchParentSize()
+                            .crystalGlassCard(cornerRadius = 24.dp, blurDp = sheetBlur, topHighlightAlpha = 0.28f)
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "RECENT HISTORY",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            letterSpacing = 1.8.sp,
-                            color = Color.White.copy(alpha = 0.65f)
-                        )
-                        Text(
-                            text = "close",
-                            style = JarvisStatusStyle,
-                            color = Color(0xFF38BDF8),
+                        Box(
                             modifier = Modifier
-                                .jellyPress {
-                                    haptics.tap()
-                                    historyOpen = false
-                                }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .align(Alignment.CenterHorizontally)
+                                .width(36.dp)
+                                .height(3.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.25f))
                         )
-                    }
-                    if (recentTurns.isEmpty() && uiState.lastUserTranscript.isNullOrBlank()) {
-                        Text(
-                            text = "No recent commands yet. Tap the mic or type a command below.",
-                            fontFamily = FontFamily.SansSerif,
-                            fontWeight = FontWeight.Light,
-                            fontSize = 13.sp,
-                            color = palette.secondary,
-                            modifier = Modifier.padding(vertical = 18.dp)
-                        )
-                    } else {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            recentTurns.takeLast(12).reversed().forEach { turn ->
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .crystalGlassCard(shape = RoundedCornerShape(16.dp))
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Text(
-                                        text = turn.role.uppercase(),
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 9.sp,
-                                        letterSpacing = 1.3.sp,
-                                        color = if (turn.role.equals("user", true)) Color.White.copy(0.55f) else Color(0xFF38BDF8)
-                                    )
-                                    Text(
-                                        text = turn.text,
-                                        fontFamily = FontFamily.SansSerif,
-                                        fontWeight = FontWeight.Light,
-                                        fontSize = 13.sp,
-                                        lineHeight = 18.sp,
-                                        color = Color.White
-                                    )
+                            Text(
+                                text = "RECENT HISTORY",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.8.sp,
+                                color = Color.White.copy(alpha = 0.65f)
+                            )
+                            Text(
+                                text = "close",
+                                style = JarvisStatusStyle,
+                                color = aura.badgeAccent,
+                                modifier = Modifier
+                                    .jellyPress {
+                                        haptics.tap()
+                                        historyOpen = false
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        if (recentTurns.isEmpty() && uiState.lastUserTranscript.isNullOrBlank()) {
+                            Text(
+                                text = "No recent commands yet. Tap the mic or type a command below.",
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.Light,
+                                fontSize = 13.sp,
+                                color = palette.secondary,
+                                modifier = Modifier.padding(vertical = 18.dp)
+                            )
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                recentTurns.takeLast(12).reversed().forEach { turn ->
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .matchParentSize()
+                                                .crystalGlassCard(cornerRadius = 16.dp, blurDp = sheetBlur)
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                text = turn.role.uppercase(),
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 9.sp,
+                                                letterSpacing = 1.3.sp,
+                                                color = if (turn.role.equals("user", true)) Color.White.copy(0.55f) else aura.badgeAccent
+                                            )
+                                            Text(
+                                                text = turn.text,
+                                                fontFamily = FontFamily.SansSerif,
+                                                fontWeight = FontWeight.Light,
+                                                fontSize = 13.sp,
+                                                lineHeight = 18.sp,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -961,6 +1008,7 @@ private fun personaDotColor(persona: Persona): Color = when (persona) {
 private fun PreviewDockTile(
     label: String,
     emphasized: Boolean,
+    blurDp: androidx.compose.ui.unit.Dp = 0.dp,
     testTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -968,35 +1016,45 @@ private fun PreviewDockTile(
 ) {
     val haptics = LocalJarvisHaptics.current
     val tint = if (emphasized) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.86f)
-    Column(
+    Box(
         modifier = modifier
             .heightIn(min = 58.dp)
             .testTag(testTag)
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (emphasized) Color(0xFF0C223A).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.025f))
-            .border(
-                width = 0.75.dp,
-                color = if (emphasized) Color(0xFF38BDF8).copy(alpha = 0.75f) else Color.White.copy(alpha = 0.13f),
-                shape = RoundedCornerShape(16.dp)
-            )
             .jellyPress {
                 haptics.tap()
                 onClick()
-            }
-            .padding(horizontal = 4.dp, vertical = 9.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+            },
+        contentAlignment = Alignment.Center
     ) {
-        icon(tint)
-        Spacer(modifier = Modifier.height(5.dp))
-        Text(
-            text = label,
-            fontFamily = FontFamily.SansSerif,
-            fontWeight = FontWeight.Normal,
-            fontSize = 10.sp,
-            maxLines = 1,
-            color = if (emphasized) Color.White else Color.White.copy(alpha = 0.68f)
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .crystalGlassCard(
+                    cornerRadius = 16.dp,
+                    blurDp = blurDp,
+                    topHighlightAlpha = if (emphasized) 0.42f else 0.22f
+                )
+                .then(
+                    if (emphasized) Modifier.border(0.9.dp, Color(0xFF38BDF8).copy(alpha = 0.82f), RoundedCornerShape(16.dp))
+                    else Modifier
+                )
         )
+        Column(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 9.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            icon(tint)
+            Spacer(modifier = Modifier.height(5.dp))
+            Text(
+                text = label,
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Normal,
+                fontSize = 10.sp,
+                maxLines = 1,
+                color = if (emphasized) Color.White else Color.White.copy(alpha = 0.68f)
+            )
+        }
     }
 }
 
