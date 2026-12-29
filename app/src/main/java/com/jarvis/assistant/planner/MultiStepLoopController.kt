@@ -1,0 +1,327 @@
+package com.jarvis.assistant.planner
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import java.util.TreeMap
+
+/** Explicit state machine phases for the closed-loop observe -> decide -> execute -> verify controller. */
+enum class LoopState {
+    INIT,
+    OBSERVING,
+    DECIDING,
+    EXECUTING,
+    VERIFYING,
+    WAITING_CONFIRMATION,
+    PAUSED_USER_ACTION,
+    COMPLETED,
+    STOPPED_NO_PROGRESS,
+    STOPPED_MAX_STEPS,
+    STOPPED_ERROR,
+    CANCELLED
+}
+
+/** One structured JSON action returned by Gemini for direct UI control (apps & Chrome websites). */
+data class LoopUiAction(
+    val type: String,
+    val x: Float? = null,
+    val y: Float? = null,
+    val x1: Float? = null,
+    val y1: Float? = null,
+    val x2: Float? = null,
+    val y2: Float? = null,
+    val durationMs: Long = 320L,
+    val text: String? = null,
+    val submit: Boolean = false,
+    val packageName: String? = null,
+    val url: String? = null
+)
+
+sealed interface LoopDecision {
+    data class Completed(val summary: String) : LoopDecision
+    data object Wait : LoopDecision
+    data class Actions(val actions: List<LoopUiAction>) : LoopDecision
+    data object NotStructured : LoopDecision
+}
+
+/**
+ * Closed-loop controller state & protocol helpers layered cleanly on top of Jarvis's existing
+ * [AgentTaskRunner] tool dispatch without rewriting existing tools or Gemini clients.
+ *
+ * Guarantees:
+ * - Hard step limit (`maxSteps = 25`)
+ * - Unchanged screen state counter (`>= 3` consecutive unchanged steps -> stop honestly)
+ * - Unhandled tool error retry budget (feed back once, stop if the same error throws again)
+ * - Canonical deduplication cache for non-observation tool calls ("do not repeat")
+ * - Verbatim Gemini 3+ `thought_signature` preservation and ordered parallel `functionResponses`
+ * - Structured JSON loop decision parser (`COMPLETED`, `IN_PROGRESS` + `NONE`, `actions` array)
+ */
+class MultiStepLoopController(
+    val maxSteps: Int = DEFAULT_MAX_STEPS,
+    val maxUnchangedSteps: Int = DEFAULT_MAX_UNCHANGED_STEPS
+) {
+    @Volatile var state: LoopState = LoopState.INIT
+        private set
+    @Volatile var unchangedScreenCount: Int = 0
+        private set
+    @Volatile var lastScreenSignature: String? = null
+        private set
+
+    private val callCache = LinkedHashMap<String, JsonObject>()
+    private val unhandledErrorCounts = mutableMapOf<String, Int>()
+    private val historySummaries = mutableListOf<String>()
+
+    fun reset() {
+        state = LoopState.INIT
+        unchangedScreenCount = 0
+        lastScreenSignature = null
+        callCache.clear()
+        unhandledErrorCounts.clear()
+        historySummaries.clear()
+    }
+
+    fun transition(newState: LoopState) {
+        state = newState
+    }
+
+    fun recordHistory(entry: String) {
+        historySummaries.add(entry.take(120))
+        if (historySummaries.size > 16) historySummaries.removeAt(0)
+    }
+
+    fun recentHistory(): List<String> = historySummaries.toList()
+
+    /**
+     * Checks whether [screenSignature] changed relative to the previous observation.
+     * Returns `true` when the loop should stop due to [maxUnchangedSteps] consecutive no-progress steps.
+     */
+    fun recordScreenProgress(screenSignature: String): Boolean {
+        val prev = lastScreenSignature
+        lastScreenSignature = screenSignature
+        if (prev != null && screenSignature.isNotBlank() && prev == screenSignature) {
+            unchangedScreenCount++
+            if (unchangedScreenCount >= maxUnchangedSteps) {
+                state = LoopState.STOPPED_NO_PROGRESS
+                return true
+            }
+            return false
+        }
+        unchangedScreenCount = 0
+        return false
+    }
+
+    /** Returns a cached duplicate-call response with "do not repeat" guidance when applicable. */
+    fun checkDuplicateCall(toolName: String, args: JsonObject): JsonObject? {
+        if (toolName in NON_CACHEABLE_TOOLS) return null
+        val key = canonicalCallKey(toolName, args)
+        val cached = callCache[key] ?: return null
+        return cached.deepCopy().apply {
+            addProperty("duplicate_call_cached", true)
+            addProperty(
+                "notice",
+                "This exact tool call with identical parameters already ran. Do not repeat it; check the current screen state and pick the next step or finish."
+            )
+        }
+    }
+
+    /** Saves a successful/completed tool call result for future deduplication. */
+    fun cacheToolResult(toolName: String, args: JsonObject, result: JsonObject) {
+        if (toolName in NON_CACHEABLE_TOOLS) return
+        val key = canonicalCallKey(toolName, args)
+        callCache[key] = result.deepCopy()
+    }
+
+    /**
+     * Tracks unhandled tool exceptions per tool: first failure is fed back to Gemini once;
+     * returning `true` indicates the same error occurred again and the loop must stop.
+     */
+    fun recordUnhandledToolError(toolName: String): Boolean {
+        val count = (unhandledErrorCounts[toolName] ?: 0) + 1
+        unhandledErrorCounts[toolName] = count
+        if (count >= 2) {
+            state = LoopState.STOPPED_ERROR
+            return true
+        }
+        return false
+    }
+
+    fun clearUnhandledToolError(toolName: String) {
+        unhandledErrorCounts.remove(toolName)
+    }
+
+    fun shouldStopMaxSteps(stepCount: Int): Boolean {
+        if (stepCount >= maxSteps) {
+            state = LoopState.STOPPED_MAX_STEPS
+            return true
+        }
+        return false
+    }
+
+    companion object {
+        const val DEFAULT_MAX_STEPS = 25
+        const val DEFAULT_MAX_UNCHANGED_STEPS = 3
+
+        /** Tools whose output depends on changing live state and should not be deduplicated. */
+        val NON_CACHEABLE_TOOLS = setOf(
+            "inspect_screen",
+            "read_screen",
+            "wait",
+            "tap",
+            "find_and_tap",
+            "long_press",
+            "scroll",
+            "swipe",
+            "press_key",
+            "set_plan",
+            "ask_user",
+            "task_done",
+            "get_device_status",
+            "get_clipboard",
+            "read_notifications"
+        )
+
+        /** Exact center coordinates from Accessibility bounds [left, top, right, bottom]. */
+        fun boundsCenter(left: Int, top: Int, right: Int, bottom: Int): Pair<Float, Float> =
+            ((left + right) / 2f) to ((top + bottom) / 2f)
+
+        /** Deterministic key for tool deduplication regardless of JSON key ordering. */
+        fun canonicalCallKey(toolName: String, args: JsonObject): String =
+            "$toolName:${canonicalizeJson(args)}"
+
+        private fun canonicalizeJson(el: JsonElement): String = when {
+            el.isJsonObject -> {
+                val sorted = TreeMap<String, String>()
+                el.asJsonObject.entrySet().forEach { (k, v) -> sorted[k] = canonicalizeJson(v) }
+                sorted.entries.joinToString(",", "{", "}") { "${it.key}:${it.value}" }
+            }
+            el.isJsonArray -> el.asJsonArray.joinToString(",", "[", "]") { canonicalizeJson(it) }
+            else -> el.toString()
+        }
+
+        /**
+         * Preserves ALL model response parts verbatim — critically retaining Gemini 3+
+         * `thought_signature` / `thoughtSignature` fields on `functionCall` parts
+         * (first call for parallel batches, every call for sequential turns).
+         */
+        fun preserveModelParts(parts: JsonArray): JsonArray = JsonArray().apply {
+            parts.forEach { el -> add(el.deepCopy()) }
+        }
+
+        /** Checks whether a Gemini model `parts` array contains any `thought_signature` field. */
+        fun hasThoughtSignature(parts: JsonArray): Boolean = parts.any { el ->
+            val obj = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@any false
+            obj.has("thought_signature") || obj.has("thoughtSignature")
+        }
+
+        /**
+         * Packs all parallel `functionResponse` parts into a single `user` Content object
+         * strictly preserving the exact order of the original `functionCalls`.
+         */
+        fun buildParallelFunctionResponsesContent(
+            calls: List<JsonObject>,
+            results: List<JsonObject>
+        ): JsonObject {
+            val responseParts = JsonArray()
+            val count = minOf(calls.size, results.size)
+            for (i in 0 until count) {
+                val call = calls[i]
+                val name = call.get("name")?.asString?.trim().orEmpty()
+                val callId = call.get("id")?.asString?.trim()?.takeIf { it.isNotEmpty() }
+                responseParts.add(JsonObject().apply {
+                    add("functionResponse", JsonObject().apply {
+                        if (callId != null) addProperty("id", callId)
+                        addProperty("name", name)
+                        add("response", results[i])
+                    })
+                })
+            }
+            return JsonObject().apply {
+                addProperty("role", "user")
+                add("parts", responseParts)
+            }
+        }
+
+        /**
+         * Builds a compact prompt block feeding the current screen state + Chrome guidance
+         * safely wrapped inside untrusted boundaries.
+         */
+        fun formatLoopScreenObservation(
+            screenState: CompactScreenState?,
+            screenChanged: Boolean? = null,
+            recentHistory: List<String> = emptyList()
+        ): String = buildString {
+            if (screenState != null) {
+                append("CURRENT_SCREEN_STATE")
+                if (screenChanged != null) append(" (screen_changed=").append(screenChanged).append(')')
+                append(":\n")
+                append(screenState.formatUntrustedPromptBlock())
+                if (screenState.isChrome) {
+                    append("\nCHROME_BROWSER_HINT: Foreground app is Chrome. Use open_url(url, explicit_user_request=true) or tap the url_bar and SET_TEXT/type_text with submit=true to navigate websites. Use CLICK(x,y) on web buttons/links, SET_TEXT on web search/form inputs, and SWIPE to scroll pages. Never touch payment, bank, crypto, OTP, or CAPTCHA pages.")
+                }
+            }
+            if (recentHistory.isNotEmpty()) {
+                append("\nRECENT_ACTIONS: ").append(recentHistory.takeLast(8).joinToString(" -> "))
+            }
+        }
+
+        /**
+         * Parses Gemini's structured JSON loop output if the model replied with JSON instead of a
+         * native `functionCall`:
+         * - `{"status": "COMPLETED"}`
+         * - `{"status": "IN_PROGRESS", "action": "NONE"}`
+         * - `{"status": "IN_PROGRESS", "actions": [{"type": "CLICK", "x": 540, "y": 1200}, ...]}`
+         */
+        fun parseLoopDecision(rawText: String): LoopDecision {
+            val cleaned = rawText
+                .trim()
+                .removePrefix("```json")
+                .removePrefix("```JSON")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+            if (!cleaned.startsWith("{") || !cleaned.endsWith("}")) {
+                return LoopDecision.NotStructured
+            }
+            val obj = runCatching { JsonParser.parseString(cleaned).asJsonObject }.getOrNull()
+                ?: return LoopDecision.NotStructured
+            val status = obj.get("status")?.asString?.trim()?.uppercase()
+                ?: return LoopDecision.NotStructured
+
+            if (status == "COMPLETED") {
+                val summary = obj.get("summary")?.asString?.trim().orEmpty()
+                return LoopDecision.Completed(summary)
+            }
+            if (status != "IN_PROGRESS") {
+                return LoopDecision.NotStructured
+            }
+            val singleAction = obj.get("action")?.asString?.trim()?.uppercase()
+            if (singleAction == "NONE" || singleAction == "WAIT") {
+                return LoopDecision.Wait
+            }
+
+            val arr = obj.getAsJsonArray("actions") ?: return LoopDecision.NotStructured
+            val parsed = arr.mapNotNull { el ->
+                val a = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+                val type = a.get("type")?.asString?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+                    ?: return@mapNotNull null
+                LoopUiAction(
+                    type = type,
+                    x = a.get("x")?.takeIf { !it.isJsonNull }?.asFloat,
+                    y = a.get("y")?.takeIf { !it.isJsonNull }?.asFloat,
+                    x1 = a.get("x1")?.takeIf { !it.isJsonNull }?.asFloat,
+                    y1 = a.get("y1")?.takeIf { !it.isJsonNull }?.asFloat,
+                    x2 = a.get("x2")?.takeIf { !it.isJsonNull }?.asFloat,
+                    y2 = a.get("y2")?.takeIf { !it.isJsonNull }?.asFloat,
+                    durationMs = a.get("duration_ms")?.takeIf { !it.isJsonNull }?.asLong ?: 320L,
+                    text = a.get("text")?.takeIf { !it.isJsonNull }?.asString,
+                    submit = a.get("submit")?.takeIf { !it.isJsonNull }?.asBoolean ?: false,
+                    packageName = a.get("packageName")?.takeIf { !it.isJsonNull }?.asString
+                        ?: a.get("package_name")?.takeIf { !it.isJsonNull }?.asString,
+                    url = a.get("url")?.takeIf { !it.isJsonNull }?.asString
+                )
+            }
+            return if (parsed.isEmpty()) LoopDecision.Wait else LoopDecision.Actions(parsed)
+        }
+    }
+}

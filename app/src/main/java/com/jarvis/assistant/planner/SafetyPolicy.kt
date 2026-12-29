@@ -6,6 +6,8 @@ object SafetyPolicy {
     private val BLOCKED_APP_TOKENS = listOf(
         "bank", "wallet", "pay", "gpay", "phonepe", "paytm", "venmo", "cashapp", "paypal",
         "chase", "wellsfargo", "citi", "hsbc", "barclays", "revolut", "stripe", "upi",
+        "crypto", "metamask", "coinbase", "binance", "trustwallet", "phantom", "exodus",
+        "ledger", "trezor", "blockchain", "web3wallet",
         "authenticator", "authy", "totp", "bitwarden", "1password", "lastpass", "keepass",
         "dashlane", "keychain", "passkey", "credential"
     )

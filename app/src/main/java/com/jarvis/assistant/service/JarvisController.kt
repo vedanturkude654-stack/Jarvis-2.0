@@ -595,9 +595,13 @@ class JarvisController private constructor(context: Context) {
                     showTransientError("No internet connection. Check Wi-Fi or mobile data.")
                     return@launch
                 }
-                val isQuestion = text.contains('?') ||
+                val isActionGoal = Regex(
+                    "\\b(in chrome|on chrome|open chrome|open website|go to |visit |click |tap |scroll |swipe |fill |log ?in|sign ?in|and search|then search|on youtube|on amazon|on flipkart|on instagram|on whatsapp)\\b",
+                    RegexOption.IGNORE_CASE
+                ).containsMatchIn(text)
+                val isQuestion = !isActionGoal && (text.contains('?') ||
                     Regex("^(what|who|where|when|why|how|which|tell me|explain|search|find|latest|news|weather|price|score)\\b", RegexOption.IGNORE_CASE)
-                        .containsMatchIn(text)
+                        .containsMatchIn(text))
                 if (isQuestion) {
                     _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "researching...") }
                     val result = searchRepository.search(text, preferences.getLanguage())

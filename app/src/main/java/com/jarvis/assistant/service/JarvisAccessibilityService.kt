@@ -391,6 +391,162 @@ class JarvisAccessibilityService : AccessibilityService() {
         return dispatchTapGesture(x, y, durationMs = 55L)
     }
 
+    /** Taps exact pixel screen coordinates (derived from element bounds center). */
+    suspend fun performTapAtPixel(x: Float, y: Float): Boolean {
+        val dm = resources.displayMetrics
+        val clampedX = x.coerceIn(1f, (dm.widthPixels - 1).coerceAtLeast(1).toFloat())
+        val clampedY = y.coerceIn(1f, (dm.heightPixels - 1).coerceAtLeast(1).toFloat())
+        return dispatchTapGesture(clampedX, clampedY, durationMs = 55L)
+    }
+
+    /** Dispatches a swipe gesture using exact pixel screen coordinates. */
+    suspend fun performSwipePixel(
+        x1: Float,
+        y1: Float,
+        x2: Float,
+        y2: Float,
+        durationMs: Long = 320L
+    ): Boolean {
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.coerceAtLeast(1).toFloat()
+        val h = dm.heightPixels.coerceAtLeast(1).toFloat()
+        return performSwipe(
+            startX = (x1 / w).coerceIn(0.02f, 0.98f),
+            startY = (y1 / h).coerceIn(0.02f, 0.98f),
+            endX = (x2 / w).coerceIn(0.02f, 0.98f),
+            endY = (y2 / h).coerceIn(0.02f, 0.98f),
+            durationMs = durationMs
+        )
+    }
+
+    /**
+     * Captures a compacted JSON-ready [CompactScreenState] across visible non-Jarvis windows
+     * (depth <= 14, children <= 24, text <= 80 chars, pure layout wrappers collapsed,
+     * invisible zero-signal nodes dropped, password/sensitive fields masked, Chrome URL extracted).
+     */
+    fun captureCompactScreenState(): com.jarvis.assistant.planner.CompactScreenState {
+        val roots = getOrderedNonJarvisRoots(packageName)
+        if (roots.isEmpty()) {
+            return com.jarvis.assistant.planner.CompactScreenState(packageName = "", elements = emptyList())
+        }
+        val primaryPkg = roots.first().second.packageName?.toString().orEmpty()
+        if (roots.any { SafetyPolicy.isBlockedApp(it.second.packageName?.toString().orEmpty()) }) {
+            return com.jarvis.assistant.planner.CompactScreenState(
+                packageName = primaryPkg,
+                blockedReason = "blocked_sensitive_app"
+            )
+        }
+        val rawTrees = roots.map { (_, root) ->
+            toRawUiNode(root, depth = 0)
+        }
+        return com.jarvis.assistant.planner.ScreenStateCompactor.compact(primaryPkg, rawTrees)
+    }
+
+    private fun toRawUiNode(node: AccessibilityNodeInfo, depth: Int): com.jarvis.assistant.planner.RawUiNode {
+        val isPass = node.isPassword || isSensitiveFieldNode(node)
+        val rect = Rect()
+        node.getBoundsInScreen(rect)
+        val children = if (depth < com.jarvis.assistant.planner.ScreenStateCompactor.MAX_DEPTH && node.childCount > 0) {
+            val count = node.childCount.coerceAtMost(com.jarvis.assistant.planner.ScreenStateCompactor.MAX_CHILDREN_PER_CONTAINER)
+            buildList(count) {
+                for (i in 0 until count) {
+                    val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+                    add(toRawUiNode(child, depth + 1))
+                }
+            }
+        } else {
+            emptyList()
+        }
+        return com.jarvis.assistant.planner.RawUiNode(
+            text = if (isPass) "" else node.text?.toString().orEmpty(),
+            contentDescription = if (isPass) "" else node.contentDescription?.toString().orEmpty(),
+            className = node.className?.toString().orEmpty(),
+            left = rect.left,
+            top = rect.top,
+            right = rect.right,
+            bottom = rect.bottom,
+            clickable = node.isClickable || node.isLongClickable,
+            enabled = node.isEnabled,
+            editable = node.isEditable,
+            checkable = node.isCheckable,
+            visible = node.isVisibleToUser,
+            isPassword = isPass,
+            viewId = node.viewIdResourceName.orEmpty(),
+            children = children
+        )
+    }
+
+    /**
+     * Sets text on a non-sensitive editable node found at optional pixel coords `(x, y)`,
+     * currently focused input, or first editable node (supports Chrome address bar & web forms).
+     */
+    suspend fun performSetTextAt(
+        text: String,
+        x: Float? = null,
+        y: Float? = null,
+        submit: Boolean = false
+    ): Boolean {
+        val root = getOrderedNonJarvisRoots(packageName).firstOrNull()?.second ?: return false
+        if (SafetyPolicy.isBlockedApp(root.packageName?.toString().orEmpty())) return false
+
+        if (x != null && y != null) {
+            performTapAtPixel(x, y)
+            kotlinx.coroutines.delay(180)
+        }
+        val target = findEditableTarget(root, x, y) ?: return false
+        if (target.isPassword || isSensitiveFieldNode(target)) return false
+
+        runCatching { target.performAction(AccessibilityNodeInfo.ACTION_FOCUS) }
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        var ok = runCatching { target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)
+        if (!ok) {
+            ok = pasteViaClipboard(target, text)
+        }
+        if (ok && submit && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            }
+        }
+        return ok
+    }
+
+    private fun findEditableTarget(
+        root: AccessibilityNodeInfo,
+        x: Float?,
+        y: Float?
+    ): AccessibilityNodeInfo? {
+        runCatching { root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()?.let { focused ->
+            if (focused.isEditable && focused.isVisibleToUser) return focused
+        }
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var firstEditable: AccessibilityNodeInfo? = null
+        var coordMatch: AccessibilityNodeInfo? = null
+        var seen = 0
+        while (queue.isNotEmpty() && seen < 180) {
+            val n = queue.removeFirst()
+            seen++
+            if (!n.isVisibleToUser) continue
+            if (n.isEditable && !n.isPassword && !isSensitiveFieldNode(n)) {
+                if (firstEditable == null) firstEditable = n
+                if (x != null && y != null) {
+                    val r = Rect()
+                    n.getBoundsInScreen(r)
+                    if (r.contains(x.toInt(), y.toInt())) {
+                        coordMatch = n
+                        break
+                    }
+                }
+            }
+            for (i in 0 until n.childCount) {
+                runCatching { n.getChild(i) }.getOrNull()?.let(queue::add)
+            }
+        }
+        return coordMatch ?: firstEditable
+    }
+
     /**
      * Types text into a non-sensitive input field using ACTION_SET_TEXT (with Clipboard paste
      * fallback for stubborn Compose/WebView editors), optionally pressing IME Enter/Search.
