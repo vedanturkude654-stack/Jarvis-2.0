@@ -385,11 +385,11 @@ fun HomeScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (isAlert) uiState.statusText else uiState.orbState.statusLabel.uppercase(),
-                            fontFamily = FontFamily.SansSerif,
+                            text = if (isAlert) uiState.statusText else uiState.orbState.statusLabel.lowercase(),
+                            fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Normal,
-                            fontSize = if (isAlert) 11.sp else 11.sp,
-                            letterSpacing = if (isAlert) 1.0.sp else 3.4.sp,
+                            fontSize = if (isAlert) 10.5.sp else 11.sp,
+                            letterSpacing = if (isAlert) 0.8.sp else 2.8.sp,
                             color = if (isAlert) Color.White else Color.White.copy(alpha = 0.72f),
                             textAlign = TextAlign.Center,
                             maxLines = 2,
@@ -554,7 +554,7 @@ fun HomeScreen(
                         }
                     }
 
-                    // Personality selector strip: Jarvis (glowing cyan active border), Maya, Friday, Ultron, Venom.
+                    // Quick voice-trigger strip: 5 persona pills + compact History pill.
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -603,6 +603,38 @@ fun HomeScreen(
                                     color = if (selected) Color.White else Color.White.copy(alpha = 0.72f)
                                 )
                             }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .heightIn(min = 34.dp)
+                                .testTag("persona_strip_history_pill")
+                                .clip(CircleShape)
+                                .background(if (historyOpen) Color(0xFF0C223A).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.025f))
+                                .border(
+                                    width = if (historyOpen) 1.dp else 0.75.dp,
+                                    color = if (historyOpen) Color(0xFF38BDF8).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
+                                    shape = CircleShape
+                                )
+                                .jellyPress {
+                                    haptics.tap()
+                                    historyOpen = !historyOpen
+                                }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            HistoryIcon(
+                                color = if (historyOpen) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "History",
+                                fontFamily = FontFamily.SansSerif,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                color = if (historyOpen) Color.White else Color.White.copy(alpha = 0.72f)
+                            )
                         }
                     }
 
@@ -659,7 +691,7 @@ fun HomeScreen(
                     }
                 }
 
-                // Single unified full-width glass prompt bar with direct input + live 5-bar waveform + blue gradient Mic/Send/Stop button.
+                // Single unified full-width glass prompt bar with direct input + right-side live 5-bar waveform + blue gradient Mic/Send/Stop button.
                 if (!uiState.debugVisible) {
                     val taskRunning = uiState.taskProgress?.isRunning == true
                     val hasDraftText = commandText.isNotBlank()
@@ -676,35 +708,14 @@ fun HomeScreen(
                             .clip(RoundedCornerShape(28.dp))
                             .background(Color.White.copy(alpha = 0.03f))
                             .border(0.85.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(28.dp))
-                            .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Subtle compact History drawer button tucked neatly at the left edge
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .testTag("open_history_drawer")
-                                .semantics { contentDescription = "History" }
-                                .clip(CircleShape)
-                                .jellyPress {
-                                    haptics.tap()
-                                    historyOpen = !historyOpen
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            HistoryIcon(
-                                color = if (historyOpen) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.50f),
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(4.dp))
-
                         Box(
                             modifier = Modifier.weight(1f),
                             contentAlignment = Alignment.CenterStart
                         ) {
-                            if (commandText.isEmpty() && !isListeningOrSpeaking) {
+                            if (commandText.isEmpty()) {
                                 Text(
                                     text = placeholder,
                                     fontFamily = FontFamily.SansSerif,
@@ -713,14 +724,6 @@ fun HomeScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     color = Color.White.copy(alpha = 0.44f)
-                                )
-                            }
-                            if (isListeningOrSpeaking && commandText.isEmpty()) {
-                                LiveWaveformBars(
-                                    active = true,
-                                    audioLevel = uiState.audioLevel,
-                                    color = aura.badgeAccent,
-                                    modifier = Modifier.size(width = 48.dp, height = 20.dp)
                                 )
                             }
                             BasicTextField(
@@ -750,9 +753,19 @@ fun HomeScreen(
                             )
                         }
 
+                        if (isListeningOrSpeaking) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            LiveWaveformBars(
+                                active = true,
+                                audioLevel = uiState.audioLevel,
+                                color = aura.badgeAccent,
+                                modifier = Modifier.size(width = 30.dp, height = 18.dp)
+                            )
+                        }
+
                         Spacer(modifier = Modifier.width(8.dp))
 
-                        // Right-aligned circular blue-gradient Mic / Send / Stop button matching screenshot!
+                        // Right-aligned circular blue-gradient Mic / Send / Stop button matching screenshot.
                         val btnBrush = if (isSessionActive && !hasDraftText) {
                             Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFF991B1B)))
                         } else {
@@ -796,7 +809,7 @@ fun HomeScreen(
             }
         }
 
-        // Slide-up translucent History drawer with spring-based vertical slide-in.
+        // Slide-up translucent History drawer with spring-based vertical stretch/slide-in (drawerStretchUp).
         AnimatedVisibility(
             visible = historyOpen,
             enter = fadeIn() + slideInVertically(
@@ -805,6 +818,12 @@ fun HomeScreen(
                     stiffness = Spring.StiffnessMediumLow
                 ),
                 initialOffsetY = { it }
+            ) + androidx.compose.animation.scaleIn(
+                initialScale = 0.94f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
             ),
             exit = fadeOut() + slideOutVertically(targetOffsetY = { it }),
             modifier = Modifier.align(Alignment.BottomCenter)

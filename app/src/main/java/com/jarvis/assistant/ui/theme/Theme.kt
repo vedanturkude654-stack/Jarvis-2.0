@@ -68,6 +68,7 @@ fun JarvisTheme(
     glassClarityBlurDp: Float = 0f,
     elasticBounceEnabled: Boolean = true,
     sfxMuted: Boolean = false,
+    personaAccentsEnabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val palette = if (darkTheme) {
@@ -99,13 +100,15 @@ fun JarvisTheme(
         liquidGlassEnabled,
         glassClarityBlurDp,
         elasticBounceEnabled,
-        sfxMuted
+        sfxMuted,
+        personaAccentsEnabled
     ) {
         CrystalGlassConfig(
             enabled = liquidGlassEnabled,
             clarityBlurDp = glassClarityBlurDp,
             elasticBounceEnabled = elasticBounceEnabled,
-            sfxMuted = sfxMuted
+            sfxMuted = sfxMuted,
+            personaAccentsEnabled = personaAccentsEnabled
         )
     }
 

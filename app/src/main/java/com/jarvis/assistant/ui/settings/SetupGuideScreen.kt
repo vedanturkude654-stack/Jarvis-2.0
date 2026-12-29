@@ -123,7 +123,7 @@ fun SetupGuideScreen(
                                 color = palette.secondary
                             )
                             Text(
-                                text = "$requiredDone/$totalChecklist Ready",
+                                text = "$requiredDone / $totalChecklist Ready",
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Medium,
                                 fontSize = 11.sp,

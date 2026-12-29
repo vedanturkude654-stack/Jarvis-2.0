@@ -177,7 +177,11 @@ class MainActivity : ComponentActivity() {
                 darkTheme = uiState.darkTheme,
                 liquidGlassEnabled = uiState.liquidGlassEnabled,
                 liquidGlassIntensity = uiState.liquidGlassIntensity,
-                hapticFeedbackEnabled = uiState.hapticFeedbackEnabled
+                hapticFeedbackEnabled = uiState.hapticFeedbackEnabled,
+                glassClarityBlurDp = uiState.glassClarityBlurDp,
+                elasticBounceEnabled = uiState.elasticBounceEnabled,
+                sfxMuted = uiState.sfxMuted,
+                personaAccentsEnabled = uiState.personaAccentsEnabled
             ) {
                 JarvisAppContent(
                     controller = controller,

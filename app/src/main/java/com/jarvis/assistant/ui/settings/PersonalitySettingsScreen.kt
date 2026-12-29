@@ -106,12 +106,11 @@ fun PersonalitySettingsScreen(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Segmented row with colored persona dots + animated mini-orb preview + Play SFX audition.
+                    // Segmented row with colored persona dots + animated mini-orb preview + Test SFX audition.
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color.White.copy(alpha = 0.015f), RoundedCornerShape(22.dp))
-                            .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(22.dp))
+                            .crystalGlassCard(shape = RoundedCornerShape(22.dp), emphasized = true)
                             .padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -130,16 +129,12 @@ fun PersonalitySettingsScreen(
                                     modifier = Modifier
                                         .heightIn(min = 42.dp)
                                         .testTag("personality_tab_${persona.id}")
-                                        .border(
-                                            0.75.dp,
-                                            if (isSelected) pAura.badgeAccent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.14f),
-                                            CircleShape
+                                        .crystalGlassCard(
+                                            shape = CircleShape,
+                                            emphasized = isSelected,
+                                            tintColor = if (isSelected) pAura.badgeAccent else Color.Unspecified
                                         )
-                                        .background(
-                                            if (isSelected) pAura.badgeAccent.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.015f),
-                                            CircleShape
-                                        )
-                                        .clickable {
+                                        .jellyPress {
                                             editingPersona = persona
                                             previewToken++
                                             savedNotice = null
@@ -164,7 +159,7 @@ fun PersonalitySettingsScreen(
 
                         // Live animated mini-orb preview of the selected persona.
                         Box(
-                            modifier = Modifier.size(132.dp),
+                            modifier = Modifier.size(144.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             com.jarvis.assistant.ui.components.PersonaOrbCanvas(
@@ -179,7 +174,7 @@ fun PersonalitySettingsScreen(
                             )
                         }
 
-                        // Individual Play SFX audition buttons for all 5 personas.
+                        // Individual Test SFX / Play buttons for all 5 personas.
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -192,9 +187,11 @@ fun PersonalitySettingsScreen(
                                     modifier = Modifier
                                         .heightIn(min = 38.dp)
                                         .testTag("play_sfx_${persona.id}")
-                                        .border(0.75.dp, pAura.badgeAccent.copy(alpha = 0.45f), CircleShape)
-                                        .background(Color.White.copy(alpha = 0.02f), CircleShape)
-                                        .clickable {
+                                        .crystalGlassCard(
+                                            shape = CircleShape,
+                                            tintColor = pAura.badgeAccent
+                                        )
+                                        .jellyPress {
                                             editingPersona = persona
                                             previewToken++
                                             onPlaySfx(persona)
@@ -203,7 +200,7 @@ fun PersonalitySettingsScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = "♪ Play SFX · ${persona.label.replaceFirstChar { it.uppercase() }}",
+                                        text = "♪ Test SFX · ${persona.label.replaceFirstChar { it.uppercase() }}",
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 9.sp,
                                         letterSpacing = 0.8.sp,

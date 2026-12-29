@@ -93,7 +93,7 @@ fun PersonaOrbCanvas(
         }
     }
 
-    val fibPoints = remember { generateFibonacciUnitPoints(190) }
+    val fibPoints = remember { generateFibonacciUnitPoints(700) }
     val aura = remember(persona) { crystalAuraColorsFor(persona) }
     val energy = (audioLevel.coerceIn(0f, 1f) * 0.9f) + when (state) {
         OrbState.SPEAKING -> 0.40f
@@ -191,11 +191,11 @@ private fun DrawScope.drawJarvisFibonacciCore(
         val persp = 0.78f + depth * 0.30f
         val px = center.x + x1 * sphereR * persp
         val py = center.y + y2 * sphereR * persp
-        val dotR = (r * 0.008f + depth * r * 0.015f) * (1f + energy * 0.20f)
+        val dotR = (r * 0.0042f + depth * r * 0.0085f) * (1f + energy * 0.20f)
         val dotColor = if (depth > 0.65f) Color.White else Color(0xFFD6DCE8)
         drawCircle(
-            color = dotColor.copy(alpha = (0.14f + depth * 0.84f).coerceIn(0f, 1f)),
-            radius = dotR.coerceAtLeast(0.9f),
+            color = dotColor.copy(alpha = (0.10f + depth * 0.86f).coerceIn(0f, 1f)),
+            radius = dotR.coerceAtLeast(0.75f),
             center = Offset(px, py)
         )
     }
@@ -322,7 +322,7 @@ private fun DrawScope.drawFridayRadarCore(
     drawCircle(Color(0xFFE0F2FE), irisR * 0.45f, center)
 }
 
-/** 4. ULTRON: Nested glowing crimson hexagons with vertex nodes, spark stars & outer orbital arcs. */
+/** 4. ULTRON: Nested glowing crimson hexagons with vertex nodes, cross-spark stars & outer orbital arcs. */
 private fun DrawScope.drawUltronHexCore(
     center: Offset,
     r: Float,
@@ -349,10 +349,13 @@ private fun DrawScope.drawUltronHexCore(
     drawPolygon(midPts, amber.copy(alpha = 0.82f), s * 1.5f)
     drawPolygon(innerPts, Color(0xFFFCA5A5).copy(alpha = 0.92f), s * 1.9f)
 
-    // Vertex nodes + spark rays on outer hex
+    // Vertex nodes + tiny cross-spark stars on outer hex
     outerPts.forEachIndexed { idx, pt ->
         drawCircle(amber, (r * 0.036f).coerceAtLeast(2f), pt)
         drawCircle(crimson.copy(alpha = 0.40f), (r * 0.072f).coerceAtLeast(3.5f), pt)
+        val starLen = r * (0.045f + 0.025f * ((sin(time * 5f + idx * 1.3f) + 1f) * 0.5f))
+        drawLine(Color(0xFFFEF08A).copy(alpha = 0.82f), Offset(pt.x - starLen, pt.y), Offset(pt.x + starLen, pt.y), strokeWidth = s * 0.85f, cap = StrokeCap.Round)
+        drawLine(Color(0xFFFEF08A).copy(alpha = 0.82f), Offset(pt.x, pt.y - starLen), Offset(pt.x, pt.y + starLen), strokeWidth = s * 0.85f, cap = StrokeCap.Round)
         if (idx % 2 == 0) {
             drawLine(amber.copy(alpha = 0.35f), pt, center, strokeWidth = s * 0.7f)
         }
@@ -381,7 +384,7 @@ private fun DrawScope.drawPolygon(pts: List<Offset>, color: Color, strokeWidth: 
     drawPath(path, color = color, style = Stroke(strokeWidth))
 }
 
-/** 5. VENOM: Morphing dark fluid symbiote blob with electric violet edge glow, inner contour & drifting tendrils. */
+/** 5. VENOM: Morphing dark obsidian fluid symbiote blob with electric violet edge glow, inner contour, tendrils & micro-spores. */
 private fun DrawScope.drawVenomSymbioteCore(
     center: Offset,
     r: Float,
@@ -427,6 +430,19 @@ private fun DrawScope.drawVenomSymbioteCore(
         radius = r * 0.42f,
         center = center
     )
+
+    // Drifting micro-spores orbiting the symbiote mass
+    for (i in 0 until 14) {
+        val ang = i * (2f * PI.toFloat() / 14f) - time * (0.28f + (i % 3) * 0.12f)
+        val dist = r * (0.90f + 0.18f * sin(time * 1.6f + i * 1.1f))
+        val sporePos = Offset(center.x + cos(ang) * dist, center.y + sin(ang) * dist)
+        val sporeA = 0.35f + 0.55f * ((sin(time * 3.1f + i * 2.0f) + 1f) * 0.5f)
+        drawCircle(
+            color = (if (i % 3 == 0) teal else Color(0xFFC084FC)).copy(alpha = sporeA),
+            radius = (r * (0.011f + (i % 3) * 0.005f)).coerceAtLeast(1.2f),
+            center = sporePos
+        )
+    }
 }
 
 private fun buildFluidBlob(center: Offset, baseR: Float, time: Float, seed: Float): Path {

@@ -67,7 +67,8 @@ data class CrystalGlassConfig(
     val enabled: Boolean = true,
     val clarityBlurDp: Float = 0f,
     val elasticBounceEnabled: Boolean = true,
-    val sfxMuted: Boolean = false
+    val sfxMuted: Boolean = false,
+    val personaAccentsEnabled: Boolean = true
 )
 
 val LocalCrystalGlass = staticCompositionLocalOf { CrystalGlassConfig() }
@@ -244,7 +245,17 @@ fun CrystalGlassBackdrop(
 ) {
     val palette = LocalJarvisPalette.current
     val cfg = LocalCrystalGlass.current
-    val aura = remember(persona) { crystalAuraColorsFor(persona) }
+    val aura = remember(persona, cfg.personaAccentsEnabled) {
+        if (cfg.personaAccentsEnabled) {
+            crystalAuraColorsFor(persona)
+        } else {
+            PersonaAuraColors(
+                primary = Color.White.copy(alpha = 0.35f),
+                secondary = Color(0xFF94A3B8).copy(alpha = 0.28f),
+                badgeAccent = Color.White
+            )
+        }
+    }
     val baseBg = if (palette.isDark) CrystalObsidianBase else palette.background
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -335,6 +346,24 @@ fun CrystalGlassBackdrop(
                 radius = baseR * 0.98f,
                 center = c2
             )
+
+            // Floating luminous bokeh rings drifting gently behind the glass layers.
+            val ringStroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
+            val bokehSpecs = listOf(
+                Triple(0.22f, 0.30f, 38.dp),
+                Triple(0.78f, 0.24f, 26.dp),
+                Triple(0.18f, 0.68f, 30.dp),
+                Triple(0.82f, 0.62f, 44.dp),
+                Triple(0.50f, 0.16f, 22.dp)
+            )
+            bokehSpecs.forEachIndexed { idx, (bx, by, radDp) ->
+                val dx = sin(phase + idx * 1.4f) * 14.dp.toPx()
+                val dy = cos(phase * 0.9f + idx * 1.9f) * 12.dp.toPx()
+                val bc = Offset(w * bx + dx, h * by + dy)
+                val bTint = if (idx % 2 == 0) aura.primary else aura.secondary
+                drawCircle(bTint.copy(alpha = if (palette.isDark) 0.10f else 0.08f), radDp.toPx(), bc, style = ringStroke)
+                drawCircle(bTint.copy(alpha = if (palette.isDark) 0.045f else 0.03f), radDp.toPx() * 0.68f, bc)
+            }
         }
 
         // 2. Fine square architectural micro-grid matching the preview screenshot.
@@ -392,18 +421,17 @@ fun CrystalGlassInsetSection(
     }
 }
 
-/** Razor-thin hairline divider meant for inside inset crystal-glass cards. */
+/** Crisp 0.5.dp hairline divider strictly inside inset crystal-glass cards. */
 @Composable
 fun CrystalHairline(modifier: Modifier = Modifier) {
     val palette = LocalJarvisPalette.current
-    val onePx = with(LocalDensity.current) { 1.toDp() }
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .height(onePx)
+            .padding(horizontal = 14.dp)
+            .height(0.5.dp)
             .background(
-                if (palette.isDark) Color.White.copy(alpha = 0.08f)
+                if (palette.isDark) Color.White.copy(alpha = 0.06f)
                 else Color.Black.copy(alpha = 0.08f)
             )
     )

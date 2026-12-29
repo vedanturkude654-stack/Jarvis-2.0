@@ -33,18 +33,23 @@ class PersonaSfxEngine {
 
     /** Crisp dual-tone cyan lock-on chime (880 Hz -> 1320 Hz). */
     fun playJarvisSfx() = playAsync { synthesizeJarvis() }
+    fun playJarvisSFX() = playJarvisSfx()
 
     /** Warm double heartbeat low pulse + soft rising shimmer chord. */
     fun playMayaSfx() = playAsync { synthesizeMaya() }
+    fun playMayaSFX() = playMayaSfx()
 
     /** Clean sonar ping (1100 Hz sine with exponential decay). */
     fun playFridaySfx() = playAsync { synthesizeFriday() }
+    fun playFridaySFX() = playFridaySfx()
 
     /** Gritty low-end sawtooth glitch hit with brief pitch drop. */
     fun playUltronSfx() = playAsync { synthesizeUltron() }
+    fun playUltronSFX() = playUltronSfx()
 
     /** Deep sub-bass liquid sweep (110 Hz -> 48 Hz -> 85 Hz). */
     fun playVenomSfx() = playAsync { synthesizeVenom() }
+    fun playVenomSFX() = playVenomSfx()
 
     private fun playAsync(builder: () -> ShortArray) {
         scope.launch {

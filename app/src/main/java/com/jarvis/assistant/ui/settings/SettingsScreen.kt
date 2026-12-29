@@ -1,7 +1,6 @@
 package com.jarvis.assistant.ui.settings
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +15,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Slider
@@ -41,10 +41,10 @@ import com.jarvis.assistant.ui.theme.crystalAuraColorsFor
 import com.jarvis.assistant.ui.theme.jellyPress
 
 /**
- * Full Transparent Crystal Glass Settings Screen:
- * All existing options + new Crystal Glass controls organized into 5 inset rounded glass card
- * sections with uppercase headers, hairline dividers inside cards, and strict zero-overlap rows.
- * Long values (e.g. model IDs like "gemini-3.5-flash-lite") render cleanly on a second line.
+ * Full Transparent Crystal Glass Settings Screen — ALL 29+ options organized into the 5 finalized
+ * inset glass card sections with 0.5.dp hairline dividers strictly inside each card, `bottom = 48.dp`
+ * gesture-bar clearance, and strict zero-overlap row layout (long model names like
+ * `gemini-3.5-flash-lite` display cleanly on a full-width second subtitle line without truncation).
  */
 @Composable
 fun SettingsScreen(
@@ -95,7 +95,8 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 48.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Column(
@@ -103,12 +104,12 @@ fun SettingsScreen(
                     .fillMaxWidth()
                     .widthIn(max = 600.dp)
             ) {
-                SettingsHeader(title = "settings", onBack = onBack)
+                SettingsHeader(title = "Settings", onBack = onBack)
 
                 // (1) AI & VOICE
-                CrystalGlassInsetSection(header = "1 · ai & voice") {
+                CrystalGlassInsetSection(header = "1 · AI & Voice") {
                     GlassNavRow(
-                        label = "ai provider",
+                        label = "AI Provider",
                         subtitle = uiState.activeAiModel.takeIf { it.isNotBlank() },
                         value = uiState.activeAiProvider.displayName,
                         testTag = "settings_ai_provider_row",
@@ -116,28 +117,44 @@ fun SettingsScreen(
                     )
                     CrystalHairline()
                     GlassNavRow(
-                        label = "api key (gemini live)",
+                        label = "API Key",
+                        subtitle = "Gemini Live WebSocket & fallback",
                         value = uiState.maskedApiKey,
                         testTag = "settings_api_key_row",
                         onClick = onOpenApiKey
                     )
                     CrystalHairline()
                     GlassNavRow(
-                        label = "voice",
+                        label = "Voice",
                         value = uiState.selectedVoice.displayName,
                         testTag = "settings_voice_row",
                         onClick = onOpenVoicePicker
                     )
                     CrystalHairline()
                     GlassNavRow(
-                        label = "personalities",
+                        label = "Personalities",
                         value = uiState.activePersonaDisplayName,
                         testTag = "settings_personalities_row",
                         onClick = onOpenPersonalities
                     )
                     CrystalHairline()
+                    GlassSwitchRow(
+                        label = "Wake Word",
+                        description = "Offline trigger detection",
+                        checked = uiState.wakeWordEnabled,
+                        onCheckedChange = onToggleWakeWord,
+                        testTag = "settings_wake_word_switch"
+                    )
+                    CrystalHairline()
                     GlassNavRow(
-                        label = "voice lock",
+                        label = "Wake Pack",
+                        value = uiState.wakeLanguageMode.label,
+                        testTag = "settings_wake_language_row",
+                        onClick = onToggleWakeLanguage
+                    )
+                    CrystalHairline()
+                    GlassNavRow(
+                        label = "Voice Lock",
                         value = when {
                             uiState.voiceLockEnabled && uiState.voiceLockEnrolled -> "on"
                             uiState.voiceLockEnrolled -> "enrolled"
@@ -148,42 +165,42 @@ fun SettingsScreen(
                     )
                     CrystalHairline()
                     GlassSwitchRow(
-                        label = "wake word",
-                        description = "offline trigger detection",
-                        checked = uiState.wakeWordEnabled,
-                        onCheckedChange = onToggleWakeWord,
-                        testTag = "settings_wake_word_switch"
-                    )
-                    CrystalHairline()
-                    GlassSwitchRow(
-                        label = "crowd noise filter",
-                        description = "cuts wind, traffic & crowd chatter",
+                        label = "Crowd Noise Filter",
+                        description = "Cuts wind, traffic & crowd chatter",
                         checked = uiState.crowdModeEnabled,
                         onCheckedChange = onToggleCrowdMode,
                         testTag = "settings_crowd_mode_switch"
                     )
                     CrystalHairline()
-                    GlassNavRow(
-                        label = "wake pack",
-                        value = uiState.wakeLanguageMode.label,
-                        testTag = "settings_wake_language_row",
-                        onClick = onToggleWakeLanguage
+                    GlassSwitchRow(
+                        label = "Persona Handoffs",
+                        description = "Voice switch: \"Maya mode\" or \"switch to Friday\"",
+                        checked = uiState.personaHandoffsEnabled,
+                        onCheckedChange = onTogglePersonaHandoffs,
+                        testTag = "settings_persona_handoffs_switch"
                     )
                 }
 
                 // (2) APPEARANCE & FEEL
-                CrystalGlassInsetSection(header = "2 · appearance & feel") {
+                CrystalGlassInsetSection(header = "2 · Appearance & Feel") {
+                    GlassNavRow(
+                        label = "Orb Studio",
+                        value = "customize",
+                        testTag = "settings_orb_studio_row",
+                        onClick = onOpenOrbStudio
+                    )
+                    CrystalHairline()
                     GlassSwitchRow(
-                        label = "theme",
-                        description = if (uiState.darkTheme) "obsidian dark" else "light",
+                        label = "Theme",
+                        description = if (uiState.darkTheme) "Obsidian dark (#05060A)" else "Light",
                         checked = !uiState.darkTheme,
                         onCheckedChange = { isLight -> onToggleTheme(!isLight) },
                         testTag = "settings_theme_switch"
                     )
                     CrystalHairline()
                     GlassSliderRow(
-                        label = "clear glass clarity",
-                        valueLabel = if (uiState.glassClarityBlurDp < 0.5f) "0 dp · pure" else "${uiState.glassClarityBlurDp.toInt()} dp blur",
+                        label = "Clear Glass Clarity",
+                        valueLabel = if (uiState.glassClarityBlurDp < 0.5f) "0dp" else "${uiState.glassClarityBlurDp.toInt()}dp",
                         value = uiState.glassClarityBlurDp,
                         onValueChange = onChangeGlassClarityBlur,
                         valueRange = 0f..22f,
@@ -192,24 +209,40 @@ fun SettingsScreen(
                     )
                     CrystalHairline()
                     GlassSwitchRow(
-                        label = "elastic squash & stretch",
-                        description = "spring bounce physics on taps & switches",
+                        label = "Elastic Squash & Stretch",
+                        description = "Spring bounce physics on taps & switches",
                         checked = uiState.elasticBounceEnabled,
                         onCheckedChange = onToggleElasticBounce,
                         testTag = "settings_elastic_bounce_switch"
                     )
                     CrystalHairline()
                     GlassSwitchRow(
-                        label = "persona switch sfx",
-                        description = if (uiState.sfxMuted) "muted (synced with top bar)" else "unique synthesized arrival sound",
+                        label = "Persona Accents",
+                        description = if (uiState.personaAccentsEnabled) "Dual-tone aura + arrivals" else "Neutral monochrome",
+                        checked = uiState.personaAccentsEnabled,
+                        onCheckedChange = onTogglePersonaAccents,
+                        testTag = "settings_persona_accents_switch"
+                    )
+                    CrystalHairline()
+                    GlassSwitchRow(
+                        label = "Personality Audio SFX",
+                        description = if (uiState.sfxMuted) "Muted (synced with Home top bar)" else "Unique synthesized arrival audio",
                         checked = !uiState.sfxMuted,
                         onCheckedChange = { enabled -> onToggleSfxMute(!enabled) },
                         testTag = "settings_sfx_switch"
                     )
                     CrystalHairline()
                     GlassSwitchRow(
-                        label = "liquid glass ui",
-                        description = if (uiState.liquidGlassEnabled) "transparent glass & dual-tone aura" else "classic flat monochrome",
+                        label = "Haptic Feedback",
+                        description = "Tactile taps, toggles & alerts",
+                        checked = uiState.hapticFeedbackEnabled,
+                        onCheckedChange = onToggleHapticFeedback,
+                        testTag = "settings_haptic_feedback_switch"
+                    )
+                    CrystalHairline()
+                    GlassSwitchRow(
+                        label = "Liquid Glass UI",
+                        description = if (uiState.liquidGlassEnabled) "Transparent optical glass" else "Classic flat",
                         checked = uiState.liquidGlassEnabled,
                         onCheckedChange = onToggleLiquidGlass,
                         testTag = "settings_liquid_glass_switch"
@@ -217,14 +250,9 @@ fun SettingsScreen(
                     AnimatedVisibility(visible = uiState.liquidGlassEnabled) {
                         Column {
                             CrystalHairline()
-                            val tierLabel = when {
-                                uiState.liquidGlassIntensity < 0.45f -> "subtle"
-                                uiState.liquidGlassIntensity < 0.80f -> "balanced"
-                                else -> "vivid"
-                            }
                             GlassSliderRow(
-                                label = "glass intensity",
-                                valueLabel = "$tierLabel · ${(uiState.liquidGlassIntensity * 100).toInt()}%",
+                                label = "Glass Intensity",
+                                valueLabel = "${(uiState.liquidGlassIntensity * 100).toInt()}%",
                                 value = uiState.liquidGlassIntensity,
                                 onValueChange = onChangeGlassIntensity,
                                 valueRange = 0.25f..1.0f,
@@ -233,106 +261,51 @@ fun SettingsScreen(
                             )
                         }
                     }
-                    CrystalHairline()
-                    GlassSwitchRow(
-                        label = "haptic feedback",
-                        description = "tactile taps, toggles & alerts",
-                        checked = uiState.hapticFeedbackEnabled,
-                        onCheckedChange = onToggleHapticFeedback,
-                        testTag = "settings_haptic_feedback_switch"
-                    )
-                    CrystalHairline()
-                    GlassSwitchRow(
-                        label = "persona accents",
-                        description = if (uiState.personaAccentsEnabled) "dual-tone aura + arrivals" else "strict monochrome",
-                        checked = uiState.personaAccentsEnabled,
-                        onCheckedChange = onTogglePersonaAccents,
-                        testTag = "settings_persona_accents_switch"
-                    )
-                    CrystalHairline()
-                    GlassNavRow(
-                        label = "orb studio",
-                        value = "customize",
-                        testTag = "settings_orb_studio_row",
-                        onClick = onOpenOrbStudio
-                    )
                 }
 
                 // (3) AUTOMATION & MEMORY
-                CrystalGlassInsetSection(header = "3 · automation & memory") {
+                CrystalGlassInsetSection(header = "3 · Automation & Memory") {
                     GlassNavRow(
-                        label = "memory & preferences",
+                        label = "Memory & Preferences",
                         value = if (!uiState.memoryLearningEnabled) "paused" else "${uiState.memoryCount} saved",
                         testTag = "settings_memory_row",
                         onClick = onOpenMemory
                     )
                     CrystalHairline()
                     GlassNavRow(
-                        label = "routines",
+                        label = "Routines",
                         value = "${uiState.routineCount} workflows",
                         testTag = "settings_routines_row",
                         onClick = onOpenRoutines
                     )
                     CrystalHairline()
                     GlassNavRow(
-                        label = "notes",
+                        label = "Notes",
                         value = "${uiState.notesCount} saved",
                         testTag = "settings_notes_row",
                         onClick = onOpenNotes
                     )
                     CrystalHairline()
                     GlassNavRow(
-                        label = "task history",
+                        label = "Task History",
                         value = "${uiState.taskHistoryCount} runs",
                         testTag = "settings_task_history_row",
                         onClick = onOpenTaskHistory
                     )
-                    CrystalHairline()
-                    GlassSwitchRow(
-                        label = "persona handoffs",
-                        description = "voice switch: \"Maya mode\" or \"switch to Friday\"",
-                        checked = uiState.personaHandoffsEnabled,
-                        onCheckedChange = onTogglePersonaHandoffs,
-                        testTag = "settings_persona_handoffs_switch"
-                    )
-                    CrystalHairline()
-                    GlassSwitchRow(
-                        label = "open search in chrome",
-                        description = if (uiState.openSearchInChrome) "opens Google Search in Chrome" else "keeps answers inside Jarvis",
-                        checked = uiState.openSearchInChrome,
-                        onCheckedChange = onToggleOpenSearchInChrome,
-                        testTag = "settings_open_search_chrome_switch"
-                    )
-                    CrystalHairline()
-                    GlassSwitchRow(
-                        label = "gaming mode",
-                        description = "ultra-short replies, lighter ui",
-                        checked = uiState.gamingModeEnabled,
-                        onCheckedChange = onToggleGamingMode,
-                        testTag = "settings_gaming_mode_switch"
-                    )
                 }
 
                 // (4) VISION & DEVICE CONTROL
-                CrystalGlassInsetSection(header = "4 · vision & device control") {
+                CrystalGlassInsetSection(header = "4 · Vision & Device Control") {
                     GlassSwitchRow(
-                        label = "camera vision",
-                        description = "send frames only during live calls",
+                        label = "Camera Vision",
+                        description = "Send frames only during live calls",
                         checked = uiState.visionModeEnabled,
                         onCheckedChange = onToggleVisionMode,
                         testTag = "settings_vision_switch"
                     )
                     CrystalHairline()
                     GlassNavRow(
-                        label = "screen reading & control",
-                        subtitle = "accessibility service for phone tasks",
-                        value = if (uiState.accessibilityEnabled) "on" else "turn on",
-                        testTag = "settings_accessibility_row",
-                        onClick = onOpenAccessibilitySettings
-                    )
-                    CrystalHairline()
-                    GlassNavRow(
-                        label = "screen vision",
+                        label = "Screen Vision",
                         value = if (uiState.screenVisionActive) "active" else "on demand",
                         testTag = "settings_screen_vision_row",
                         onClick = {
@@ -341,54 +314,78 @@ fun SettingsScreen(
                     )
                     CrystalHairline()
                     GlassNavRow(
-                        label = "floating jarvis button",
+                        label = "Screen Reading",
+                        subtitle = "Accessibility service for phone tasks",
+                        value = if (uiState.accessibilityEnabled) "on" else "turn on",
+                        testTag = "settings_accessibility_row",
+                        onClick = onOpenAccessibilitySettings
+                    )
+                    CrystalHairline()
+                    GlassNavRow(
+                        label = "Floating Jarvis Button",
                         value = if (uiState.overlayGranted) "allowed" else "allow",
                         testTag = "settings_overlay_row",
                         onClick = onRequestOverlayPermission
                     )
                     CrystalHairline()
                     GlassNavRow(
-                        label = "notification access",
+                        label = "Notification Access",
                         value = if (uiState.notificationListenerEnabled) "on" else "off",
                         testTag = "settings_notification_access_row",
                         onClick = onOpenNotificationSettings
                     )
                     CrystalHairline()
                     GlassSwitchRow(
-                        label = "notification reader",
-                        description = "read on request only",
+                        label = "Notification Reader",
+                        description = "Read on request only",
                         checked = uiState.notificationReaderEnabled,
                         onCheckedChange = onToggleNotificationReader,
                         testTag = "settings_notification_reader_switch"
                     )
+                    CrystalHairline()
+                    GlassSwitchRow(
+                        label = "Open Search in Chrome",
+                        description = if (uiState.openSearchInChrome) "Opens Google Search in Chrome" else "Keeps answers inside Jarvis",
+                        checked = uiState.openSearchInChrome,
+                        onCheckedChange = onToggleOpenSearchInChrome,
+                        testTag = "settings_open_search_chrome_switch"
+                    )
                 }
 
                 // (5) SYSTEM
-                CrystalGlassInsetSection(header = "5 · system") {
+                CrystalGlassInsetSection(header = "5 · System") {
                     GlassNavRow(
-                        label = "setup & guide",
+                        label = "Setup & Guide",
                         value = "checklist",
                         testTag = "settings_setup_guide_row",
                         onClick = onOpenSetupGuide
                     )
                     CrystalHairline()
-                    GlassNavRow(
-                        label = "service & logs",
-                        value = if (uiState.batteryUnrestricted) "unrestricted" else "diagnostics",
-                        testTag = "settings_service_logs_row",
-                        onClick = onOpenServiceLogs
+                    GlassSwitchRow(
+                        label = "Gaming Mode",
+                        description = "Ultra-short replies, lighter UI",
+                        checked = uiState.gamingModeEnabled,
+                        onCheckedChange = onToggleGamingMode,
+                        testTag = "settings_gaming_mode_switch"
                     )
                     CrystalHairline()
                     GlassNavRow(
-                        label = "keep-alive",
-                        subtitle = "battery optimization exemption",
+                        label = "Keep-Alive Service",
+                        subtitle = "Battery optimization exemption",
                         value = if (uiState.batteryUnrestricted) "on" else "battery",
                         testTag = "settings_battery_row",
                         onClick = onOpenBatterySettings
                     )
+                    CrystalHairline()
+                    GlassNavRow(
+                        label = "Service & Logs",
+                        value = if (uiState.batteryUnrestricted) "unrestricted" else "diagnostics",
+                        testTag = "settings_service_logs_row",
+                        onClick = onOpenServiceLogs
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(34.dp))
+                Spacer(modifier = Modifier.height(24.dp))
                 Text(
                     text = "JARVIS 2.0 · CRYSTAL GLASS",
                     fontFamily = FontFamily.Monospace,
@@ -397,7 +394,6 @@ fun SettingsScreen(
                     color = palette.foreground.copy(alpha = 0.28f),
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 )
-                Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }
@@ -422,10 +418,14 @@ private fun GlassNavRow(
                 haptics.tap()
                 onClick()
             }
-            .padding(horizontal = 18.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        ) {
             Text(
                 text = label,
                 fontFamily = FontFamily.SansSerif,
@@ -441,22 +441,20 @@ private fun GlassNavRow(
                     text = subtitle,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp,
-                    letterSpacing = 0.4.sp,
-                    color = palette.secondary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    letterSpacing = 0.3.sp,
+                    color = palette.secondary
                 )
             }
         }
-        Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = value,
             fontFamily = FontFamily.Monospace,
             fontSize = 10.sp,
-            letterSpacing = 1.0.sp,
+            letterSpacing = 0.8.sp,
             color = palette.secondary,
             maxLines = 1,
-            softWrap = false
+            softWrap = false,
+            modifier = Modifier.wrapContentWidth()
         )
     }
 }
@@ -474,10 +472,14 @@ private fun GlassSwitchRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 54.dp)
-            .padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp)
+        ) {
             Text(
                 text = label,
                 fontFamily = FontFamily.SansSerif,
@@ -499,12 +501,12 @@ private fun GlassSwitchRow(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(modifier = Modifier.width(10.dp))
         MonochromeSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             testTag = testTag,
-            contentDescriptionText = label
+            contentDescriptionText = label,
+            modifier = Modifier.wrapContentWidth()
         )
     }
 }
@@ -524,7 +526,7 @@ private fun GlassSliderRow(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 54.dp)
-            .padding(horizontal = 18.dp, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -538,9 +540,10 @@ private fun GlassSliderRow(
                 color = palette.foreground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp)
             )
-            Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = valueLabel,
                 fontFamily = FontFamily.Monospace,
@@ -548,9 +551,11 @@ private fun GlassSliderRow(
                 letterSpacing = 0.8.sp,
                 color = accent,
                 maxLines = 1,
-                softWrap = false
+                softWrap = false,
+                modifier = Modifier.wrapContentWidth()
             )
         }
+        Spacer(modifier = Modifier.width(1.dp))
         Slider(
             value = value,
             onValueChange = onValueChange,
@@ -560,7 +565,9 @@ private fun GlassSliderRow(
                 activeTrackColor = accent,
                 inactiveTrackColor = Color.White.copy(alpha = 0.14f)
             ),
-            modifier = Modifier.fillMaxWidth().testTag(testTag)
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag(testTag)
         )
     }
 }
