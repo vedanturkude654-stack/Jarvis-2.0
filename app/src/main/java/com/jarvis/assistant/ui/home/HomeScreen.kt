@@ -58,10 +58,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -98,16 +100,18 @@ import com.jarvis.assistant.ui.theme.crystalAuraColorsFor
 import com.jarvis.assistant.ui.theme.crystalGlassCard
 import com.jarvis.assistant.ui.theme.jellyPress
 import com.jarvis.assistant.ui.theme.jellyPressScale
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Finalized Full Transparent Crystal Glass Home Screen (0% frost default):
- * - Deep obsidian (#05060A) backdrop with faint micro-grid + dual-tone radial ambient aura.
- * - Minimal top bar: live status dot badge (left), wordmark (center), Mute + Settings icons (right).
- * - 5 distinct custom animated Canvas persona cores + 1.25s multi-stage arrival sequences.
- * - Quick voice-trigger pills (Jarvis, Maya, Friday, Ultron, Venom) above compact icon-first dock.
- * - Unified crystal-glass bottom prompt capsule with live 5-bar animated waveform.
- * - Slide-up translucent History drawer with spring-based vertical stretch/slide-in.
+ * Pixel-matched Full Transparent Crystal Glass Home Screen based on the shared Gemini preview:
+ * - Upper-left crimson & lower-right sapphire ambient glow over #05060A with fine square micro-grid.
+ * - Top bar: translucent `standby` pill (cyan dot), uppercase tracked `J A R V I S`, outline Speaker + Gear icons.
+ * - Pure silver/white 3D Fibonacci dot sphere with 3 faint concentric rings + tracked `S T A N D B Y` label below.
+ * - Persona selector pills (Jarvis cyan glow active border, Maya pink, Friday cyan, Ultron red, Venom purple).
+ * - 5 equal-width outline-icon dock tiles: Camera, Gallery, Screen, Morning, Focus.
+ * - Unified bottom glass prompt capsule with History icon, direct text input, live 5-bar waveform, and blue gradient Mic/Send/Stop button.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -143,23 +147,33 @@ fun HomeScreen(
     val settingsCd = stringResource(R.string.cd_settings_link)
     val aura = remember(uiState.activePersona) { crystalAuraColorsFor(uiState.activePersona) }
     val isSessionActive = uiState.orbState != OrbState.STANDBY
+    val isListeningOrSpeaking = uiState.orbState == OrbState.LISTENING ||
+        uiState.orbState == OrbState.HEARING_YOU ||
+        uiState.orbState == OrbState.SPEAKING
 
     var commandText by remember { mutableStateOf("") }
-    var commandExpanded by remember { mutableStateOf(false) }
     var historyOpen by remember { mutableStateOf(false) }
     var auraFlash by remember { mutableFloatStateOf(0f) }
     var jitterX by remember { mutableFloatStateOf(0f) }
     var jitterY by remember { mutableFloatStateOf(0f) }
 
     val wakeInteraction = remember { MutableInteractionSource() }
-    val toggleCmdInteraction = remember { MutableInteractionSource() }
 
     LaunchedEffect(uiState.transientError) {
         if (!uiState.transientError.isNullOrBlank()) haptics.error()
     }
 
+    val morningRoutine = remember(routines) {
+        routines.firstOrNull { it.id.contains("morning", ignoreCase = true) || it.name.contains("morning", ignoreCase = true) }
+            ?: routines.getOrNull(0)
+    }
+    val focusRoutine = remember(routines) {
+        routines.firstOrNull { it.id.contains("focus", ignoreCase = true) || it.name.contains("focus", ignoreCase = true) }
+            ?: routines.getOrNull(1)
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
-        // 0. Deep obsidian base (#05060A) + faint micro-grid + dual-tone radial ambient aura.
+        // 0. Upper-left crimson + lower-right sapphire ambient glow + fine micro-grid over #05060A.
         CrystalGlassBackdrop(
             persona = uiState.activePersona,
             auraFlashAlpha = auraFlash
@@ -176,38 +190,34 @@ fun HomeScreen(
                 .imePadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // 1. Minimal top bar: live status dot badge (left), wordmark (center), Mute + Settings icons (right).
+            // 1. Minimal top bar: `standby` pill (left), `J A R V I S` (center), Speaker + Gear icons (right).
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 600.dp)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val wakeLabel = when {
                     !uiState.wakeWordEnabled -> "off"
-                    uiState.wakeServiceStatus == WakeServiceStatus.RUNNING -> "live"
-                    uiState.wakeServiceStatus == WakeServiceStatus.STARTING -> "init"
-                    uiState.wakeServiceStatus == WakeServiceStatus.PAUSED -> "paused"
-                    uiState.wakeServiceStatus == WakeServiceStatus.ERROR -> "err"
-                    else -> "ready"
+                    uiState.orbState != OrbState.STANDBY -> uiState.orbState.statusLabel.lowercase()
+                    uiState.wakeServiceStatus == WakeServiceStatus.ERROR -> "error"
+                    uiState.wakeServiceStatus == WakeServiceStatus.STARTING -> "starting"
+                    else -> "standby"
                 }
                 val dotColor = when {
-                    uiState.wakeWordEnabled && uiState.wakeServiceStatus == WakeServiceStatus.RUNNING -> Color(0xFF34D399)
                     uiState.wakeWordEnabled && uiState.wakeServiceStatus == WakeServiceStatus.ERROR -> Color(0xFFF87171)
-                    !uiState.wakeWordEnabled -> palette.foreground.copy(alpha = 0.25f)
-                    else -> aura.badgeAccent
+                    !uiState.wakeWordEnabled -> palette.foreground.copy(alpha = 0.28f)
+                    uiState.orbState == OrbState.SPEAKING -> Color(0xFF34D399)
+                    else -> Color(0xFF38BDF8)
                 }
 
                 Row(
                     modifier = Modifier
-                        .heightIn(min = 38.dp)
+                        .heightIn(min = 34.dp)
                         .jellyPressScale(wakeInteraction)
                         .testTag("wake_status_pill")
-                        .crystalGlassCard(
-                            shape = CircleShape,
-                            emphasized = uiState.wakeWordEnabled && uiState.wakeServiceStatus == WakeServiceStatus.RUNNING
-                        )
+                        .crystalGlassCard(shape = CircleShape, emphasized = false)
                         .clickable(
                             interactionSource = wakeInteraction,
                             indication = null
@@ -215,7 +225,7 @@ fun HomeScreen(
                             haptics.toggle(!uiState.wakeWordEnabled)
                             onToggleWakeWord(!uiState.wakeWordEnabled)
                         }
-                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
@@ -227,21 +237,22 @@ fun HomeScreen(
                     )
                     Text(
                         text = wakeLabel,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        letterSpacing = 1.4.sp,
+                        fontFamily = FontFamily.SansSerif,
+                        fontWeight = FontWeight.Normal,
+                        fontSize = 11.5.sp,
+                        letterSpacing = 0.3.sp,
                         maxLines = 1,
-                        color = if (uiState.wakeWordEnabled) palette.foreground else palette.secondary
+                        color = if (uiState.wakeWordEnabled) Color.White.copy(alpha = 0.88f) else palette.secondary
                     )
                 }
 
                 Text(
-                    text = uiState.activePersonaDisplayName.lowercase(),
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 11.sp,
-                    letterSpacing = 2.6.sp,
-                    color = palette.foreground.copy(alpha = 0.85f),
+                    text = uiState.activePersonaDisplayName.uppercase(),
+                    fontFamily = FontFamily.SansSerif,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.5.sp,
+                    letterSpacing = 4.6.sp,
+                    color = Color.White,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -254,10 +265,10 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Mute / Unmute SFX icon button synced with Settings toggle.
+                    // Mute / Unmute SFX icon button
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(36.dp)
                             .testTag("mute_sfx_button")
                             .semantics { contentDescription = if (uiState.sfxMuted) "Unmute SFX" else "Mute SFX" }
                             .crystalGlassCard(
@@ -273,15 +284,15 @@ fun HomeScreen(
                     ) {
                         SpeakerIcon(
                             muted = uiState.sfxMuted,
-                            color = if (uiState.sfxMuted) Color(0xFFF87171) else palette.foreground.copy(alpha = 0.85f),
+                            color = if (uiState.sfxMuted) Color(0xFFF87171) else Color.White.copy(alpha = 0.86f),
                             modifier = Modifier.size(16.dp)
                         )
                     }
 
-                    // Settings icon button.
+                    // Settings gear/cog icon button
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(36.dp)
                             .testTag("settings_link")
                             .semantics { contentDescription = settingsCd }
                             .crystalGlassCard(shape = CircleShape)
@@ -291,26 +302,26 @@ fun HomeScreen(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        SlidersIcon(
-                            color = palette.foreground.copy(alpha = 0.88f),
+                        GearIcon(
+                            color = Color.White.copy(alpha = 0.88f),
                             modifier = Modifier.size(16.dp)
                         )
                     }
                 }
             }
 
-            // 2. Center persona orb stage with arrival overlay + status pill + unified transcript card.
+            // 2. Centered Fibonacci dot sphere + 3 faint concentric rings + tracked `S T A N D B Y` label below.
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .widthIn(max = 520.dp)
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
-                val orbSize = min(maxWidth * 0.68f, (maxHeight - 115.dp).coerceAtLeast(110.dp))
-                    .coerceIn(110.dp, 290.dp)
-                val showTranscript = maxHeight > 210.dp
+                val orbSize = min(maxWidth * 0.78f, (maxHeight - 86.dp).coerceAtLeast(130.dp))
+                    .coerceIn(130.dp, 310.dp)
+                val showTranscript = maxHeight > 220.dp
 
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -345,49 +356,48 @@ fun HomeScreen(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                    // Status pill (long-press opens debug panel as before).
-                    if (orbConfig.showStatusText || uiState.transientError != null || !uiState.hasApiKey) {
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 34.dp)
-                                .testTag("status_line")
-                                .crystalGlassCard(
-                                    shape = CircleShape,
-                                    emphasized = uiState.transientError != null || !uiState.hasApiKey,
-                                    tintColor = if (uiState.transientError != null) Color(0xFFF87171) else aura.badgeAccent.copy(alpha = 0.7f)
-                                )
-                                .combinedClickable(
-                                    onClick = {},
-                                    onLongClick = {
-                                        haptics.longPress()
-                                        onToggleDebug()
-                                    }
-                                )
-                                .padding(horizontal = 15.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = uiState.statusText,
-                                style = JarvisStatusStyle,
-                                color = palette.foreground.copy(alpha = if (uiState.transientError != null) 1f else 0.80f),
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                    val isAlert = uiState.transientError != null || !uiState.hasApiKey
+                    Box(
+                        modifier = Modifier
+                            .testTag("status_line")
+                            .then(
+                                if (isAlert) {
+                                    Modifier
+                                        .crystalGlassCard(
+                                            shape = CircleShape,
+                                            emphasized = true,
+                                            tintColor = if (uiState.transientError != null) Color(0xFFF87171) else Color(0xFF38BDF8)
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                                } else {
+                                    Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                }
                             )
-                        }
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 30.dp)
-                                .testTag("status_line")
-                                .combinedClickable(onClick = {}, onLongClick = onToggleDebug)
+                            .combinedClickable(
+                                onClick = {},
+                                onLongClick = {
+                                    haptics.longPress()
+                                    onToggleDebug()
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isAlert) uiState.statusText else uiState.orbState.statusLabel.uppercase(),
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = if (isAlert) 11.sp else 11.sp,
+                            letterSpacing = if (isAlert) 1.0.sp else 3.4.sp,
+                            color = if (isAlert) Color.White else Color.White.copy(alpha = 0.72f),
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    // Unified crystal glass message + reply card.
+                    // Unified crystal-glass message + reply box (shown only when transcripts exist).
                     AnimatedVisibility(
                         visible = showTranscript && (
                             !uiState.lastUserTranscript.isNullOrBlank() ||
@@ -398,17 +408,14 @@ fun HomeScreen(
                     ) {
                         Column(
                             modifier = Modifier
-                                .padding(top = 10.dp)
+                                .padding(top = 12.dp)
                                 .fillMaxWidth()
                                 .widthIn(max = 440.dp)
                                 .testTag("transcript_glass_box")
-                                .crystalGlassCard(
-                                    shape = RoundedCornerShape(22.dp),
-                                    emphasized = true
-                                )
-                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                                .crystalGlassCard(shape = RoundedCornerShape(20.dp), emphasized = true)
+                                .padding(horizontal = 16.dp, vertical = 11.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             uiState.lastUserTranscript?.let { line ->
                                 Text(
@@ -416,8 +423,8 @@ fun HomeScreen(
                                     fontFamily = FontFamily.SansSerif,
                                     fontWeight = FontWeight.Light,
                                     fontSize = 12.sp,
-                                    lineHeight = 17.sp,
-                                    color = palette.foreground.copy(alpha = 0.68f),
+                                    lineHeight = 16.sp,
+                                    color = Color.White.copy(alpha = 0.65f),
                                     textAlign = TextAlign.Center,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
@@ -428,9 +435,9 @@ fun HomeScreen(
                                     text = reply,
                                     fontFamily = FontFamily.SansSerif,
                                     fontWeight = FontWeight.Normal,
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 19.sp,
-                                    color = palette.foreground,
+                                    fontSize = 13.sp,
+                                    lineHeight = 18.sp,
+                                    color = Color.White,
                                     textAlign = TextAlign.Center,
                                     maxLines = 3,
                                     overflow = TextOverflow.Ellipsis
@@ -441,13 +448,13 @@ fun HomeScreen(
                 }
             }
 
-            // 3. Bottom area: cards + quick voice-trigger pills + icon-first dock + unified prompt capsule.
+            // 3. Bottom dock matching screenshot: Persona pill row + 5 equal-width icon tiles + single unified prompt capsule.
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 600.dp)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(9.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 AnimatedVisibility(
@@ -461,7 +468,7 @@ fun HomeScreen(
                             onTapSource = onTapAnswerSource,
                             onTapSuggestion = onTapAnswerSuggestion,
                             onDismiss = onDismissAnswer,
-                            modifier = Modifier.heightIn(max = 240.dp)
+                            modifier = Modifier.heightIn(max = 220.dp)
                         )
                     }
                 }
@@ -486,9 +493,9 @@ fun HomeScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 200.dp)
+                                    .heightIn(max = 190.dp)
                                     .testTag("vision_result_card")
-                                    .crystalGlassCard(shape = RoundedCornerShape(22.dp), emphasized = true)
+                                    .crystalGlassCard(shape = RoundedCornerShape(20.dp), emphasized = true)
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -500,12 +507,12 @@ fun HomeScreen(
                                     Text(
                                         text = if (vr.isProtectedOrUnreadable) "vision · protected" else "vision",
                                         style = JarvisStatusStyle,
-                                        color = palette.foreground
+                                        color = Color.White
                                     )
                                     Text(
                                         text = "close",
                                         style = JarvisStatusStyle,
-                                        color = palette.foreground.copy(alpha = 0.7f),
+                                        color = Color.White.copy(alpha = 0.72f),
                                         modifier = Modifier
                                             .jellyPress {
                                                 haptics.tap()
@@ -517,7 +524,7 @@ fun HomeScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(max = 135.dp)
+                                        .heightIn(max = 130.dp)
                                         .verticalScroll(rememberScrollState())
                                 ) {
                                     Text(
@@ -526,7 +533,7 @@ fun HomeScreen(
                                         fontWeight = FontWeight.Light,
                                         fontSize = 13.sp,
                                         lineHeight = 18.sp,
-                                        color = palette.foreground
+                                        color = Color.White
                                     )
                                 }
                             }
@@ -547,262 +554,249 @@ fun HomeScreen(
                         }
                     }
 
-                    // Quick voice-trigger persona pills (Jarvis, Maya, Friday, Ultron, Venom).
+                    // Personality selector strip: Jarvis (glowing cyan active border), Maya, Friday, Ultron, Venom.
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Persona.entries.forEach { persona ->
                             val selected = uiState.activePersona == persona
-                            val pAura = crystalAuraColorsFor(persona)
+                            val pDot = personaDotColor(persona)
                             Row(
                                 modifier = Modifier
                                     .heightIn(min = 34.dp)
                                     .testTag("persona_pill_${persona.id}")
-                                    .crystalGlassCard(
-                                        shape = CircleShape,
-                                        emphasized = selected,
-                                        tintColor = if (selected) pAura.badgeAccent else Color.Unspecified
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (selected) Color(0xFF0C223A).copy(alpha = 0.55f)
+                                        else Color.White.copy(alpha = 0.025f)
+                                    )
+                                    .border(
+                                        width = if (selected) 1.dp else 0.75.dp,
+                                        color = if (selected) Color(0xFF38BDF8).copy(alpha = 0.90f)
+                                        else Color.White.copy(alpha = 0.14f),
+                                        shape = CircleShape
                                     )
                                     .jellyPress {
                                         haptics.confirm()
                                         onSwitchPersona(persona)
                                     }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    .padding(horizontal = 13.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .size(6.dp)
                                         .clip(CircleShape)
-                                        .background(pAura.badgeAccent.copy(alpha = if (selected) 1f else 0.55f))
+                                        .background(pDot)
                                 )
                                 Text(
                                     text = persona.label.replaceFirstChar { it.uppercase() },
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 1.0.sp,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                    fontSize = 12.sp,
                                     maxLines = 1,
-                                    color = if (selected) palette.foreground else palette.foreground.copy(alpha = 0.68f)
+                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.72f)
                                 )
                             }
                         }
                     }
 
-                    // Compact icon-first action dock: Camera, Gallery, Screen, Morning, Focus (+ custom routines).
+                    // 5 equal-width outline-icon dock tiles: Camera, Gallery, Screen, Morning, Focus.
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        DockTile("Camera", "◉", false, "home_vision_camera", onTakePhoto)
-                        DockTile("Gallery", "▦", false, "home_vision_gallery", onPickImage)
-                        DockTile(
+                        PreviewDockTile(
+                            label = "Camera",
+                            emphasized = false,
+                            testTag = "home_vision_camera",
+                            onClick = onTakePhoto,
+                            modifier = Modifier.weight(1f)
+                        ) { tint -> CameraOutlineIcon(tint, Modifier.size(18.dp)) }
+
+                        PreviewDockTile(
+                            label = "Gallery",
+                            emphasized = false,
+                            testTag = "home_vision_gallery",
+                            onClick = onPickImage,
+                            modifier = Modifier.weight(1f)
+                        ) { tint -> GalleryOutlineIcon(tint, Modifier.size(18.dp)) }
+
+                        PreviewDockTile(
                             label = if (uiState.screenVisionActive) "Stop" else "Screen",
-                            glyph = if (uiState.screenVisionActive) "■" else "▣",
                             emphasized = uiState.screenVisionActive,
                             testTag = "home_vision_screen",
-                            onClick = onToggleScreenVision
-                        )
-                        routines.forEach { routine ->
-                            val glyph = when {
-                                routine.id.contains("morning") -> "☀"
-                                routine.id.contains("focus") -> "◎"
-                                routine.id.contains("bed") || routine.id.contains("night") -> "☾"
-                                routine.id.contains("drive") -> "➤"
-                                routine.id.contains("music") -> "♫"
-                                else -> "◆"
-                            }
-                            DockTile(
-                                label = routine.name.take(10),
-                                glyph = glyph,
-                                emphasized = false,
-                                testTag = "home_routine_${routine.id}",
-                                onClick = { onRunRoutine(routine) }
-                            )
-                        }
+                            onClick = onToggleScreenVision,
+                            modifier = Modifier.weight(1f)
+                        ) { tint -> MonitorOutlineIcon(tint, Modifier.size(18.dp)) }
+
+                        PreviewDockTile(
+                            label = "Morning",
+                            emphasized = false,
+                            testTag = "home_routine_${morningRoutine?.id ?: "morning"}",
+                            onClick = {
+                                if (morningRoutine != null) onRunRoutine(morningRoutine)
+                                else onSubmitCommand("good morning")
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { tint -> SunOutlineIcon(tint, Modifier.size(18.dp)) }
+
+                        PreviewDockTile(
+                            label = "Focus",
+                            emphasized = false,
+                            testTag = "home_routine_${focusRoutine?.id ?: "focus"}",
+                            onClick = {
+                                if (focusRoutine != null) onRunRoutine(focusRoutine)
+                                else onSubmitCommand("focus mode")
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { tint -> TargetOutlineIcon(tint, Modifier.size(18.dp)) }
                     }
                 }
 
-                // Unified crystal-glass bottom prompt capsule with live 5-bar waveform.
+                // Single unified full-width glass prompt bar with direct input + live 5-bar waveform + blue gradient Mic/Send/Stop button.
                 if (!uiState.debugVisible) {
                     val taskRunning = uiState.taskProgress?.isRunning == true
-                    AnimatedVisibility(
-                        visible = commandExpanded || taskRunning,
-                        enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)),
-                        exit = fadeOut()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 50.dp)
-                                .crystalGlassCard(shape = RoundedCornerShape(24.dp), emphasized = true)
-                                .padding(start = 16.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (commandText.isEmpty()) {
-                                    Text(
-                                        text = if (taskRunning) "correct task or type 'bas'..." else "ask, research, or give a goal...",
-                                        fontFamily = FontFamily.SansSerif,
-                                        fontWeight = FontWeight.Light,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        color = palette.foreground.copy(alpha = 0.55f)
-                                    )
-                                }
-                                BasicTextField(
-                                    value = commandText,
-                                    onValueChange = { commandText = it },
-                                    singleLine = true,
-                                    textStyle = TextStyle(
-                                        fontFamily = FontFamily.SansSerif,
-                                        fontSize = 14.sp,
-                                        color = palette.foreground
-                                    ),
-                                    cursorBrush = SolidColor(palette.foreground),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                    keyboardActions = KeyboardActions(
-                                        onSend = {
-                                            val q = commandText.trim()
-                                            if (q.isNotEmpty()) {
-                                                haptics.confirm()
-                                                commandText = ""
-                                                if (!taskRunning) commandExpanded = false
-                                                onSubmitCommand(q)
-                                            }
-                                        }
-                                    ),
-                                    modifier = Modifier.fillMaxWidth().testTag("quick_command_input")
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .heightIn(min = 38.dp)
-                                    .crystalGlassCard(shape = CircleShape, emphasized = true, tintColor = aura.badgeAccent)
-                                    .jellyPress {
-                                        val q = commandText.trim()
-                                        if (q.isNotEmpty()) {
-                                            haptics.confirm()
-                                            commandText = ""
-                                            if (!taskRunning) commandExpanded = false
-                                            onSubmitCommand(q)
-                                        }
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (taskRunning) "send" else "run",
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 1.4.sp,
-                                    color = palette.foreground
-                                )
-                            }
-                        }
+                    val hasDraftText = commandText.isNotBlank()
+                    val placeholder = when {
+                        taskRunning -> "correct task or type 'bas'..."
+                        else -> "ask or command... (try 'switch to venom')"
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 54.dp)
+                            .testTag("toggle_command_input")
+                            .clip(RoundedCornerShape(28.dp))
+                            .background(Color.White.copy(alpha = 0.03f))
+                            .border(0.85.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(28.dp))
+                            .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // History drawer trigger
+                        // Subtle compact History drawer button tucked neatly at the left edge
                         Box(
                             modifier = Modifier
-                                .size(50.dp)
+                                .size(34.dp)
                                 .testTag("open_history_drawer")
-                                .crystalGlassCard(shape = CircleShape, emphasized = historyOpen)
+                                .semantics { contentDescription = "History" }
+                                .clip(CircleShape)
                                 .jellyPress {
                                     haptics.tap()
                                     historyOpen = !historyOpen
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "≡",
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 18.sp,
-                                color = palette.foreground.copy(alpha = 0.85f)
+                            HistoryIcon(
+                                color = if (historyOpen) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.50f),
+                                modifier = Modifier.size(16.dp)
                             )
                         }
 
-                        // Prompt capsule with live 5-bar animated waveform during listening/speaking
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 50.dp)
-                                .jellyPressScale(toggleCmdInteraction)
-                                .testTag("toggle_command_input")
-                                .crystalGlassCard(shape = RoundedCornerShape(25.dp))
-                                .clickable(
-                                    interactionSource = toggleCmdInteraction,
-                                    indication = null
-                                ) {
-                                    haptics.tap()
-                                    commandExpanded = !commandExpanded
-                                }
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Spacer(modifier = Modifier.width(4.dp))
+
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
                         ) {
-                            Text(
-                                text = if (commandExpanded) "hide input" else "ask or command...",
-                                fontFamily = FontFamily.SansSerif,
-                                fontWeight = FontWeight.Light,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                color = palette.foreground.copy(alpha = 0.78f),
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            LiveWaveformBars(
-                                active = uiState.orbState == OrbState.LISTENING ||
-                                    uiState.orbState == OrbState.HEARING_YOU ||
-                                    uiState.orbState == OrbState.SPEAKING,
-                                audioLevel = uiState.audioLevel,
-                                color = aura.badgeAccent,
-                                modifier = Modifier.size(width = 28.dp, height = 18.dp)
+                            if (commandText.isEmpty() && !isListeningOrSpeaking) {
+                                Text(
+                                    text = placeholder,
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontWeight = FontWeight.Normal,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = Color.White.copy(alpha = 0.44f)
+                                )
+                            }
+                            if (isListeningOrSpeaking && commandText.isEmpty()) {
+                                LiveWaveformBars(
+                                    active = true,
+                                    audioLevel = uiState.audioLevel,
+                                    color = aura.badgeAccent,
+                                    modifier = Modifier.size(width = 48.dp, height = 20.dp)
+                                )
+                            }
+                            BasicTextField(
+                                value = commandText,
+                                onValueChange = { commandText = it },
+                                singleLine = true,
+                                textStyle = TextStyle(
+                                    fontFamily = FontFamily.SansSerif,
+                                    fontSize = 13.5.sp,
+                                    color = Color.White
+                                ),
+                                cursorBrush = SolidColor(Color(0xFF38BDF8)),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                keyboardActions = KeyboardActions(
+                                    onSend = {
+                                        val q = commandText.trim()
+                                        if (q.isNotEmpty()) {
+                                            haptics.confirm()
+                                            commandText = ""
+                                            onSubmitCommand(q)
+                                        }
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("quick_command_input")
                             )
                         }
 
-                        // Talk / Stop crystal glass button
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        // Right-aligned circular blue-gradient Mic / Send / Stop button matching screenshot!
+                        val btnBrush = if (isSessionActive && !hasDraftText) {
+                            Brush.linearGradient(listOf(Color(0xFFEF4444), Color(0xFF991B1B)))
+                        } else {
+                            Brush.linearGradient(listOf(Color(0xFF38BDF8), Color(0xFF1D4ED8)))
+                        }
                         Box(
                             modifier = Modifier
-                                .width(98.dp)
-                                .heightIn(min = 50.dp)
+                                .size(42.dp)
                                 .testTag("talk_button")
-                                .crystalGlassCard(
-                                    shape = RoundedCornerShape(25.dp),
-                                    emphasized = true,
-                                    tintColor = if (isSessionActive) Color(0xFFF87171) else aura.badgeAccent
-                                )
+                                .semantics {
+                                    contentDescription = when {
+                                        hasDraftText -> "Send command"
+                                        isSessionActive -> "Stop listening"
+                                        else -> "Start talking"
+                                    }
+                                }
+                                .clip(CircleShape)
+                                .background(btnBrush)
+                                .border(0.75.dp, Color.White.copy(alpha = 0.28f), CircleShape)
                                 .jellyPress {
-                                    haptics.confirm()
-                                    onOrbClick()
+                                    val q = commandText.trim()
+                                    if (q.isNotEmpty()) {
+                                        haptics.confirm()
+                                        commandText = ""
+                                        onSubmitCommand(q)
+                                    } else {
+                                        haptics.confirm()
+                                        onOrbClick()
+                                    }
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = if (isSessionActive) "stop" else "talk",
-                                style = JarvisStatusStyle,
-                                color = palette.foreground
-                            )
+                            when {
+                                hasDraftText -> SendArrowIcon(Color.White, Modifier.size(18.dp))
+                                isSessionActive -> StopSquareIcon(Color.White, Modifier.size(13.dp))
+                                else -> MicOutlineIcon(Color.White, Modifier.size(18.dp))
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Slide-up translucent History drawer with spring-based vertical stretch/slide-in.
+        // Slide-up translucent History drawer with spring-based vertical slide-in.
         AnimatedVisibility(
             visible = historyOpen,
             enter = fadeIn() + slideInVertically(
@@ -818,7 +812,7 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.42f))
+                    .background(Color.Black.copy(alpha = 0.48f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
@@ -859,12 +853,12 @@ fun HomeScreen(
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp,
                             letterSpacing = 1.8.sp,
-                            color = palette.foreground.copy(alpha = 0.65f)
+                            color = Color.White.copy(alpha = 0.65f)
                         )
                         Text(
                             text = "close",
                             style = JarvisStatusStyle,
-                            color = aura.badgeAccent,
+                            color = Color(0xFF38BDF8),
                             modifier = Modifier
                                 .jellyPress {
                                     haptics.tap()
@@ -875,7 +869,7 @@ fun HomeScreen(
                     }
                     if (recentTurns.isEmpty() && uiState.lastUserTranscript.isNullOrBlank()) {
                         Text(
-                            text = "No recent commands yet. Tap Talk or type a command below.",
+                            text = "No recent commands yet. Tap the mic or type a command below.",
                             fontFamily = FontFamily.SansSerif,
                             fontWeight = FontWeight.Light,
                             fontSize = 13.sp,
@@ -902,7 +896,7 @@ fun HomeScreen(
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 9.sp,
                                         letterSpacing = 1.3.sp,
-                                        color = if (turn.role.equals("user", true)) Color.White.copy(0.55f) else aura.badgeAccent
+                                        color = if (turn.role.equals("user", true)) Color.White.copy(0.55f) else Color(0xFF38BDF8)
                                     )
                                     Text(
                                         text = turn.text,
@@ -910,7 +904,7 @@ fun HomeScreen(
                                         fontWeight = FontWeight.Light,
                                         fontSize = 13.sp,
                                         lineHeight = 18.sp,
-                                        color = palette.foreground
+                                        color = Color.White
                                     )
                                 }
                             }
@@ -922,48 +916,205 @@ fun HomeScreen(
     }
 }
 
+private fun personaDotColor(persona: Persona): Color = when (persona) {
+    Persona.JARVIS -> Color(0xFF38BDF8)
+    Persona.MAYA -> Color(0xFFF472B6)
+    Persona.FRIDAY -> Color(0xFF22D3EE)
+    Persona.ULTRON -> Color(0xFFEF4444)
+    Persona.VENOM -> Color(0xFFA855F7)
+}
+
 @Composable
-private fun DockTile(
+private fun PreviewDockTile(
     label: String,
-    glyph: String,
     emphasized: Boolean,
     testTag: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: @Composable (Color) -> Unit
 ) {
-    val palette = LocalJarvisPalette.current
     val haptics = LocalJarvisHaptics.current
+    val tint = if (emphasized) Color(0xFF38BDF8) else Color.White.copy(alpha = 0.86f)
     Column(
-        modifier = Modifier
-            .widthIn(min = 66.dp)
-            .heightIn(min = 56.dp)
+        modifier = modifier
+            .heightIn(min = 58.dp)
             .testTag(testTag)
-            .crystalGlassCard(shape = RoundedCornerShape(20.dp), emphasized = emphasized)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (emphasized) Color(0xFF0C223A).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.025f))
+            .border(
+                width = 0.75.dp,
+                color = if (emphasized) Color(0xFF38BDF8).copy(alpha = 0.75f) else Color.White.copy(alpha = 0.13f),
+                shape = RoundedCornerShape(16.dp)
+            )
             .jellyPress {
                 haptics.tap()
                 onClick()
             }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 4.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text(
-            text = glyph,
-            fontSize = 14.sp,
-            color = palette.foreground.copy(alpha = if (emphasized) 1f else 0.85f)
-        )
-        Spacer(modifier = Modifier.height(2.dp))
+        icon(tint)
+        Spacer(modifier = Modifier.height(5.dp))
         Text(
             text = label,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 9.sp,
-            letterSpacing = 0.8.sp,
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Normal,
+            fontSize = 10.sp,
             maxLines = 1,
-            color = palette.foreground.copy(alpha = 0.78f)
+            color = if (emphasized) Color.White else Color.White.copy(alpha = 0.68f)
         )
     }
 }
 
-/** Live 5-bar animated waveform displayed inside the unified prompt capsule. */
+/** Crisp outline icons drawn directly on Canvas to match the preview screenshot with zero vector bloat. */
+@Composable
+private fun CameraOutlineIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height; val sw = 1.4.dp.toPx()
+        drawRoundRect(color, Offset(w * 0.10f, h * 0.28f), Size(w * 0.80f, h * 0.56f), CornerRadius(3.dp.toPx()), Stroke(sw))
+        val top = Path().apply {
+            moveTo(w * 0.34f, h * 0.28f); lineTo(w * 0.40f, h * 0.16f)
+            lineTo(w * 0.60f, h * 0.16f); lineTo(w * 0.66f, h * 0.28f)
+        }
+        drawPath(top, color, style = Stroke(sw, join = StrokeJoin.Round))
+        drawCircle(color, w * 0.16f, Offset(w * 0.50f, h * 0.56f), style = Stroke(sw))
+    }
+}
+
+@Composable
+private fun GalleryOutlineIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height; val sw = 1.4.dp.toPx()
+        drawRoundRect(color, Offset(w * 0.12f, h * 0.14f), Size(w * 0.76f, h * 0.72f), CornerRadius(3.dp.toPx()), Stroke(sw))
+        drawCircle(color, w * 0.08f, Offset(w * 0.34f, h * 0.36f), style = Stroke(sw * 0.9f))
+        val mtn = Path().apply {
+            moveTo(w * 0.18f, h * 0.76f); lineTo(w * 0.44f, h * 0.50f)
+            lineTo(w * 0.60f, h * 0.66f); lineTo(w * 0.74f, h * 0.52f); lineTo(w * 0.84f, h * 0.76f)
+        }
+        drawPath(mtn, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun MonitorOutlineIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height; val sw = 1.4.dp.toPx()
+        drawRoundRect(color, Offset(w * 0.10f, h * 0.16f), Size(w * 0.80f, h * 0.54f), CornerRadius(2.5.dp.toPx()), Stroke(sw))
+        drawLine(color, Offset(w * 0.50f, h * 0.70f), Offset(w * 0.50f, h * 0.86f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.32f, h * 0.86f), Offset(w * 0.68f, h * 0.86f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun SunOutlineIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height; val sw = 1.4.dp.toPx()
+        val c = Offset(w * 0.5f, h * 0.5f)
+        drawCircle(color, w * 0.20f, c, style = Stroke(sw))
+        for (i in 0 until 8) {
+            val a = i * (PI / 4.0).toFloat()
+            drawLine(
+                color,
+                Offset(c.x + cos(a) * w * 0.31f, c.y + sin(a) * h * 0.31f),
+                Offset(c.x + cos(a) * w * 0.43f, c.y + sin(a) * h * 0.43f),
+                sw,
+                StrokeCap.Round
+            )
+        }
+    }
+}
+
+@Composable
+private fun TargetOutlineIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height; val sw = 1.4.dp.toPx()
+        val c = Offset(w * 0.5f, h * 0.5f)
+        drawCircle(color, w * 0.38f, c, style = Stroke(sw))
+        drawCircle(color, w * 0.21f, c, style = Stroke(sw))
+        drawCircle(color, w * 0.06f, c)
+    }
+}
+
+@Composable
+private fun MicOutlineIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height; val sw = 1.6.dp.toPx()
+        drawRoundRect(color, Offset(w * 0.34f, h * 0.12f), Size(w * 0.32f, h * 0.46f), CornerRadius(w * 0.16f), Stroke(sw))
+        drawArc(color, 0f, 180f, false, Offset(w * 0.22f, h * 0.30f), Size(w * 0.56f, h * 0.40f), style = Stroke(sw, cap = StrokeCap.Round))
+        drawLine(color, Offset(w * 0.50f, h * 0.70f), Offset(w * 0.50f, h * 0.88f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.34f, h * 0.88f), Offset(w * 0.66f, h * 0.88f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun SendArrowIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height; val sw = 1.8.dp.toPx()
+        drawLine(color, Offset(w * 0.22f, h * 0.50f), Offset(w * 0.78f, h * 0.50f), sw, StrokeCap.Round)
+        val head = Path().apply {
+            moveTo(w * 0.56f, h * 0.26f); lineTo(w * 0.80f, h * 0.50f); lineTo(w * 0.56f, h * 0.74f)
+        }
+        drawPath(head, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+}
+
+@Composable
+private fun StopSquareIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        drawRoundRect(color, Offset.Zero, size, CornerRadius(2.5.dp.toPx()))
+    }
+}
+
+@Composable
+private fun HistoryIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height; val sw = 1.4.dp.toPx()
+        drawCircle(color, w * 0.36f, Offset(w * 0.5f, h * 0.5f), style = Stroke(sw))
+        drawLine(color, Offset(w * 0.50f, h * 0.30f), Offset(w * 0.50f, h * 0.52f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.50f, h * 0.52f), Offset(w * 0.66f, h * 0.60f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun SpeakerIcon(muted: Boolean, color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height
+        val speaker = Path().apply {
+            moveTo(w * 0.14f, h * 0.36f); lineTo(w * 0.34f, h * 0.36f)
+            lineTo(w * 0.58f, h * 0.18f); lineTo(w * 0.58f, h * 0.82f)
+            lineTo(w * 0.34f, h * 0.64f); lineTo(w * 0.14f, h * 0.64f); close()
+        }
+        drawPath(speaker, color = color, style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        if (muted) {
+            drawLine(color, Offset(w * 0.70f, h * 0.32f), Offset(w * 0.92f, h * 0.68f), 1.5.dp.toPx(), StrokeCap.Round)
+            drawLine(color, Offset(w * 0.92f, h * 0.32f), Offset(w * 0.70f, h * 0.68f), 1.5.dp.toPx(), StrokeCap.Round)
+        } else {
+            drawArc(color, -45f, 90f, false, Offset(w * 0.56f, h * 0.28f), Size(w * 0.26f, h * 0.44f), style = Stroke(1.4.dp.toPx(), cap = StrokeCap.Round))
+        }
+    }
+}
+
+@Composable
+private fun GearIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height; val sw = 1.4.dp.toPx()
+        val c = Offset(w * 0.5f, h * 0.5f)
+        drawCircle(color, w * 0.16f, c, style = Stroke(sw))
+        drawCircle(color, w * 0.30f, c, style = Stroke(sw))
+        for (i in 0 until 8) {
+            val a = i * (PI / 4.0).toFloat()
+            drawLine(
+                color,
+                Offset(c.x + cos(a) * w * 0.32f, c.y + sin(a) * h * 0.32f),
+                Offset(c.x + cos(a) * w * 0.44f, c.y + sin(a) * h * 0.44f),
+                sw * 1.45f,
+                StrokeCap.Round
+            )
+        }
+    }
+}
+
 @Composable
 private fun LiveWaveformBars(
     active: Boolean,
@@ -1000,61 +1151,20 @@ private fun LiveWaveformBars(
 
     Canvas(modifier = modifier) {
         val bars = 5
-        val barW = size.width / (bars * 1.9f)
+        val barW = size.width / (bars * 2.1f)
         val gap = (size.width - bars * barW) / (bars - 1)
         val cy = size.height / 2f
         for (i in 0 until bars) {
-            val hFrac = if (active) {
-                val wave = ((sin(t + i * 0.9f) + 1f) * 0.5f)
-                (0.24f + wave * (0.48f + audioLevel.coerceIn(0f, 1f) * 0.28f)).coerceIn(0.20f, 0.96f)
-            } else {
-                when (i) { 2 -> 0.42f; 1, 3 -> 0.28f; else -> 0.18f }
-            }
+            val wave = ((sin(t + i * 0.9f) + 1f) * 0.5f)
+            val hFrac = (0.24f + wave * (0.48f + audioLevel.coerceIn(0f, 1f) * 0.28f)).coerceIn(0.20f, 0.96f)
             val barH = size.height * hFrac
             val x = i * (barW + gap)
             drawRoundRect(
-                color = color.copy(alpha = if (active) 0.95f else 0.45f),
+                color = color.copy(alpha = 0.95f),
                 topLeft = Offset(x, cy - barH / 2f),
                 size = Size(barW, barH),
                 cornerRadius = CornerRadius(barW / 2f, barW / 2f)
             )
-        }
-    }
-}
-
-@Composable
-private fun SpeakerIcon(muted: Boolean, color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val speaker = Path().apply {
-            moveTo(w * 0.14f, h * 0.36f)
-            lineTo(w * 0.34f, h * 0.36f)
-            lineTo(w * 0.58f, h * 0.18f)
-            lineTo(w * 0.58f, h * 0.82f)
-            lineTo(w * 0.34f, h * 0.64f)
-            lineTo(w * 0.14f, h * 0.64f)
-            close()
-        }
-        drawPath(speaker, color = color, style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round))
-        if (muted) {
-            drawLine(color, Offset(w * 0.70f, h * 0.32f), Offset(w * 0.92f, h * 0.68f), 1.6.dp.toPx(), StrokeCap.Round)
-            drawLine(color, Offset(w * 0.92f, h * 0.32f), Offset(w * 0.70f, h * 0.68f), 1.6.dp.toPx(), StrokeCap.Round)
-        } else {
-            drawArc(color, -45f, 90f, false, Offset(w * 0.56f, h * 0.28f), Size(w * 0.26f, h * 0.44f), style = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round))
-        }
-    }
-}
-
-@Composable
-private fun SlidersIcon(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val sw = 1.5.dp.toPx()
-        listOf(0.24f to 0.38f, 0.50f to 0.68f, 0.76f to 0.34f).forEach { (yf, xf) ->
-            drawLine(color.copy(alpha = 0.72f), Offset(w * 0.12f, h * yf), Offset(w * 0.88f, h * yf), sw, StrokeCap.Round)
-            drawCircle(color, radius = w * 0.10f, center = Offset(w * xf, h * yf))
         }
     }
 }

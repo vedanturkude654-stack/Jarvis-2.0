@@ -159,7 +159,7 @@ private fun generateFibonacciUnitPoints(count: Int): List<Vec3> {
     return pts
 }
 
-/** 1. JARVIS: 3D rotating dotted Fibonacci sphere + subtle outer concentric rings. */
+/** 1. JARVIS: Pure silver/white 3D rotating dotted Fibonacci sphere + 3 faint concentric rings. */
 private fun DrawScope.drawJarvisFibonacciCore(
     center: Offset,
     r: Float,
@@ -169,37 +169,17 @@ private fun DrawScope.drawJarvisFibonacciCore(
     primary: Color,
     secondary: Color
 ) {
-    val ringStroke = (r * 0.012f).coerceAtLeast(0.8f)
-    drawCircle(secondary.copy(alpha = 0.22f), r * 1.06f, center, style = Stroke(ringStroke))
-    drawCircle(Color.White.copy(alpha = 0.14f), r * 0.94f, center, style = Stroke(ringStroke * 0.8f))
+    val ringStroke = (r * 0.0085f).coerceAtLeast(0.75f)
+    // 3 thin, faint, complete concentric circular rings matching the preview screenshot.
+    drawCircle(Color.White.copy(alpha = 0.16f + energy * 0.08f), r * 0.90f, center, style = Stroke(ringStroke))
+    drawCircle(Color.White.copy(alpha = 0.12f + energy * 0.06f), r * 1.03f, center, style = Stroke(ringStroke))
+    drawCircle(Color.White.copy(alpha = 0.08f + energy * 0.05f), r * 1.15f, center, style = Stroke(ringStroke))
 
-    // Two tilted orbital rings
-    rotate(degrees = time * 14f, pivot = center) {
-        drawArc(
-            color = primary.copy(alpha = 0.48f),
-            startAngle = 0f,
-            sweepAngle = 110f,
-            useCenter = false,
-            topLeft = Offset(center.x - r * 1.06f, center.y - r * 1.06f),
-            size = Size(r * 2.12f, r * 2.12f),
-            style = Stroke(ringStroke * 1.7f, cap = StrokeCap.Round)
-        )
-        drawArc(
-            color = Color(0xFF38BDF8).copy(alpha = 0.55f),
-            startAngle = 180f,
-            sweepAngle = 95f,
-            useCenter = false,
-            topLeft = Offset(center.x - r * 1.06f, center.y - r * 1.06f),
-            size = Size(r * 2.12f, r * 2.12f),
-            style = Stroke(ringStroke * 1.7f, cap = StrokeCap.Round)
-        )
-    }
-
-    val rotY = time * 0.65f
-    val rotX = 0.35f + sin(time * 0.4f) * 0.18f
+    val rotY = time * 0.55f
+    val rotX = 0.28f + sin(time * 0.35f) * 0.14f
     val cosY = cos(rotY); val sinY = sin(rotY)
     val cosX = cos(rotX); val sinX = sin(rotX)
-    val sphereR = r * (0.76f + energy * 0.05f)
+    val sphereR = r * (0.72f + energy * 0.05f)
 
     for (p in points) {
         val x1 = p.x * cosY - p.z * sinY
@@ -208,14 +188,14 @@ private fun DrawScope.drawJarvisFibonacciCore(
         val z2 = p.y * sinX + z1 * cosX
 
         val depth = (z2 + 1f) * 0.5f // 0 back -> 1 front
-        val persp = 0.72f + depth * 0.42f
+        val persp = 0.78f + depth * 0.30f
         val px = center.x + x1 * sphereR * persp
         val py = center.y + y2 * sphereR * persp
-        val dotR = (r * 0.011f + depth * r * 0.015f) * (1f + energy * 0.25f)
-        val dotColor = if (p.y < -0.15f) Color(0xFFFFB4B4) else if (p.y > 0.25f) Color(0xFFBAE6FD) else Color.White
+        val dotR = (r * 0.008f + depth * r * 0.015f) * (1f + energy * 0.20f)
+        val dotColor = if (depth > 0.65f) Color.White else Color(0xFFD6DCE8)
         drawCircle(
             color = dotColor.copy(alpha = (0.14f + depth * 0.84f).coerceIn(0f, 1f)),
-            radius = dotR.coerceAtLeast(1f),
+            radius = dotR.coerceAtLeast(0.9f),
             center = Offset(px, py)
         )
     }

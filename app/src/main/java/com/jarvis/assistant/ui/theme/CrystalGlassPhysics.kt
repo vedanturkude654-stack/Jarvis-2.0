@@ -289,61 +289,63 @@ fun CrystalGlassBackdrop(
     }
 
     Box(modifier = modifier.fillMaxSize().background(baseBg)) {
-        // 1. Dual-tone radial ambient aura behind orb / content.
+        // 1. Rich corner-anchored dual-tone ambient aura (upper-left primary, lower-right secondary).
         Canvas(modifier = Modifier.fillMaxSize().then(blurModifier)) {
             val w = size.width
             val h = size.height
-            val baseR = maxOf(w, h) * 0.54f
+            val baseR = maxOf(w, h) * 0.62f
             val boost = (auraFlashAlpha * 0.30f).coerceIn(0f, 0.35f)
-            val a1 = (if (palette.isDark) 0.28f else 0.18f) + boost
-            val a2 = (if (palette.isDark) 0.24f else 0.15f) + boost
+            val a1 = (if (palette.isDark) 0.42f else 0.22f) + boost
+            val a2 = (if (palette.isDark) 0.44f else 0.20f) + boost
 
             val c1 = Offset(
-                x = w * (0.30f + 0.12f * cos(phase)),
-                y = h * (auraCenterYFraction - 0.06f + 0.05f * sin(phase))
+                x = w * (0.14f + 0.06f * cos(phase)),
+                y = h * (0.14f + 0.04f * sin(phase))
             )
             val c2 = Offset(
-                x = w * (0.72f + 0.12f * sin(phase + 1.2f)),
-                y = h * (auraCenterYFraction + 0.08f + 0.05f * cos(phase + 0.8f))
+                x = w * (0.86f + 0.06f * sin(phase + 1.2f)),
+                y = h * (0.82f + 0.05f * cos(phase + 0.8f))
             )
 
             drawCircle(
                 brush = Brush.radialGradient(
                     colorStops = arrayOf(
                         0.0f to aura.primary.copy(alpha = a1),
-                        0.45f to aura.primary.copy(alpha = a1 * 0.42f),
+                        0.40f to aura.primary.copy(alpha = a1 * 0.48f),
+                        0.75f to aura.primary.copy(alpha = a1 * 0.14f),
                         1.0f to Color.Transparent
                     ),
                     center = c1,
-                    radius = baseR * 0.90f
+                    radius = baseR * 0.92f
                 ),
-                radius = baseR * 0.90f,
+                radius = baseR * 0.92f,
                 center = c1
             )
             drawCircle(
                 brush = Brush.radialGradient(
                     colorStops = arrayOf(
                         0.0f to aura.secondary.copy(alpha = a2),
-                        0.45f to aura.secondary.copy(alpha = a2 * 0.40f),
+                        0.42f to aura.secondary.copy(alpha = a2 * 0.50f),
+                        0.78f to aura.secondary.copy(alpha = a2 * 0.16f),
                         1.0f to Color.Transparent
                     ),
                     center = c2,
-                    radius = baseR * 0.95f
+                    radius = baseR * 0.98f
                 ),
-                radius = baseR * 0.95f,
+                radius = baseR * 0.98f,
                 center = c2
             )
         }
 
-        // 2. Subtle architectural micro-grid (razor faint so glass stays razor crisp).
+        // 2. Fine square architectural micro-grid matching the preview screenshot.
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val step = 28.dp.toPx()
+            val step = 20.dp.toPx()
             val lineColor = if (palette.isDark) {
-                Color.White.copy(alpha = 0.026f)
+                Color.White.copy(alpha = 0.036f)
             } else {
-                Color.Black.copy(alpha = 0.03f)
+                Color.Black.copy(alpha = 0.035f)
             }
-            val stroke = 0.6.dp.toPx()
+            val stroke = 0.55.dp.toPx()
             var x = 0f
             while (x <= size.width) {
                 drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = stroke)
