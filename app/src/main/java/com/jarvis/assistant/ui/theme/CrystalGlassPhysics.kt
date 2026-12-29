@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -110,35 +111,69 @@ fun crystalAuraColorsFor(persona: Persona): PersonaAuraColors = when (persona) {
 }
 
 /** Shared elastic bounce spring specification matching press squash & release overshoot. */
-val ElasticBounceSpring: SpringSpec<Float> = SpringSpec(
+val ElasticBounceSpring: SpringSpec<Float> = spring(
     dampingRatio = Spring.DampingRatioMediumBouncy,
     stiffness = Spring.StiffnessMediumLow
 )
 
-/**
- * Reusable Elastic Squash & Stretch bounce feedback modifier.
- * - Press down: `scaleX = 1.07f, scaleY = 0.91f` (subtle horizontal squash).
- * - Release: springs back to `1f, 1f` with bouncy overshoot.
- */
+// Pure 0% frost transparent crystal glass card
+fun Modifier.crystalGlassCard(
+    cornerRadius: Dp = 22.dp,
+    blurDp: Dp = 0.dp,
+    topHighlightAlpha: Float = 0.22f
+): Modifier = this
+    .clip(RoundedCornerShape(cornerRadius))
+    .then(
+        if (blurDp > 0.dp && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Modifier.blur(blurDp)
+        } else Modifier
+    )
+    .background(
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.025f),
+                Color.White.copy(alpha = 0.010f)
+            )
+        )
+    )
+    .border(
+        width = 0.75.dp,
+        brush = Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = topHighlightAlpha),
+                Color.White.copy(alpha = 0.08f)
+            )
+        ),
+        shape = RoundedCornerShape(cornerRadius)
+    )
+
+// Elastic Squash & Stretch bounce press physics
 fun Modifier.jellyPress(
     enabled: Boolean = true,
-    role: Role? = null,
     onClick: () -> Unit
 ): Modifier = composed {
     val cfg = LocalCrystalGlass.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val animateBounce = enabled && cfg.elasticBounceEnabled
+
     val scaleX by animateFloatAsState(
-        targetValue = if (isPressed && animateBounce) 1.07f else 1f,
-        animationSpec = ElasticBounceSpring,
-        label = "jelly_scale_x"
+        targetValue = if (isPressed && animateBounce) 1.08f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "jellyScaleX"
     )
     val scaleY by animateFloatAsState(
-        targetValue = if (isPressed && animateBounce) 0.91f else 1f,
-        animationSpec = ElasticBounceSpring,
-        label = "jelly_scale_y"
+        targetValue = if (isPressed && animateBounce) 0.89f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "jellyScaleY"
     )
+
     this
         .graphicsLayer {
             this.scaleX = scaleX
@@ -148,7 +183,6 @@ fun Modifier.jellyPress(
             enabled = enabled,
             interactionSource = interactionSource,
             indication = null,
-            role = role,
             onClick = onClick
         )
 }
@@ -162,13 +196,19 @@ fun Modifier.jellyPressScale(
     val isPressed by interactionSource.collectIsPressedAsState()
     val active = enabled && cfg.elasticBounceEnabled
     val scaleX by animateFloatAsState(
-        targetValue = if (isPressed && active) 1.07f else 1f,
-        animationSpec = ElasticBounceSpring,
+        targetValue = if (isPressed && active) 1.08f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
         label = "jelly_ext_scale_x"
     )
     val scaleY by animateFloatAsState(
-        targetValue = if (isPressed && active) 0.91f else 1f,
-        animationSpec = ElasticBounceSpring,
+        targetValue = if (isPressed && active) 0.89f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
         label = "jelly_ext_scale_y"
     )
     this.graphicsLayer {
@@ -178,14 +218,11 @@ fun Modifier.jellyPressScale(
 }
 
 /**
- * Full Transparent Crystal Glass surface (0% frost default):
- * - Ultra-transparent fill `Color.White.copy(alpha = 0.015f)`.
- * - Razor-thin `0.75.dp` top-edge specular gradient border (`0.20f` top -> `0.10f` sides/bottom).
- * - Optional frosted blur controlled by `clarityBlurDp` (`0.dp..22.dp`).
- * - Corner radius `20.dp–24.dp`.
+ * Full Transparent Crystal Glass surface overload supporting arbitrary [Shape], emphasized state,
+ * and persona accent tinting using the exact `0.025f -> 0.010f` fill and `0.22f -> 0.08f` border.
  */
 fun Modifier.crystalGlassCard(
-    shape: Shape = RoundedCornerShape(22.dp),
+    shape: Shape,
     emphasized: Boolean = false,
     tintColor: Color = Color.Unspecified,
     borderWidth: Dp = 0.75.dp
@@ -194,40 +231,44 @@ fun Modifier.crystalGlassCard(
     val palette = LocalJarvisPalette.current
     val blurDp = if (cfg.enabled) cfg.clarityBlurDp.coerceIn(0f, 22f) else 0f
 
-    val fillAlpha = when {
+    val topFillAlpha = when {
         !palette.isDark -> if (emphasized) 0.14f else 0.08f
-        blurDp > 1f -> (0.015f + (blurDp / 22f) * 0.065f).coerceAtMost(0.08f)
-        emphasized -> 0.035f
-        else -> 0.015f
+        blurDp > 1f -> (0.025f + (blurDp / 22f) * 0.055f).coerceAtMost(0.08f)
+        emphasized -> 0.045f
+        else -> 0.025f
     }
-    val baseFill = if (palette.isDark) Color.White.copy(alpha = fillAlpha) else Color.Black.copy(alpha = fillAlpha * 0.5f)
-    val borderTopAlpha = if (emphasized) 0.34f else 0.20f
-    val borderSideAlpha = if (emphasized) 0.16f else 0.10f
+    val bottomFillAlpha = when {
+        !palette.isDark -> topFillAlpha * 0.5f
+        blurDp > 1f -> (0.010f + (blurDp / 22f) * 0.045f).coerceAtMost(0.055f)
+        emphasized -> 0.020f
+        else -> 0.010f
+    }
+    val fillTint = if (palette.isDark) Color.White else Color.Black
+    val borderTopAlpha = if (emphasized) 0.34f else 0.22f
+    val borderBottomAlpha = if (emphasized) 0.14f else 0.08f
     val borderColor = if (tintColor != Color.Unspecified) tintColor else if (palette.isDark) Color.White else Color.Black
-
-    val borderBrush = Brush.verticalGradient(
-        0.0f to borderColor.copy(alpha = borderTopAlpha),
-        0.35f to borderColor.copy(alpha = borderSideAlpha),
-        1.0f to borderColor.copy(alpha = borderSideAlpha * 0.85f)
-    )
-
-    val topSpecularAlpha = if (palette.isDark) (if (emphasized) 0.08f else 0.045f) else 0.12f
 
     this
         .clip(shape)
-        .background(baseFill, shape)
-        .drawWithContent {
-            drawContent()
-            // Subtle top-edge specular sheen without clouding the transparent glass interior.
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color.White.copy(alpha = topSpecularAlpha), Color.Transparent),
-                    startY = 0f,
-                    endY = size.height * 0.22f
+        .background(
+            Brush.verticalGradient(
+                listOf(
+                    fillTint.copy(alpha = topFillAlpha),
+                    fillTint.copy(alpha = bottomFillAlpha)
                 )
-            )
-        }
-        .border(borderWidth, borderBrush, shape)
+            ),
+            shape
+        )
+        .border(
+            width = borderWidth,
+            brush = Brush.verticalGradient(
+                listOf(
+                    borderColor.copy(alpha = borderTopAlpha),
+                    borderColor.copy(alpha = borderBottomAlpha)
+                )
+            ),
+            shape = shape
+        )
 }
 
 /**
