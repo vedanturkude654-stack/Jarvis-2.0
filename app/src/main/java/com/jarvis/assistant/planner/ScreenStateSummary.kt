@@ -168,11 +168,16 @@ object ScreenStateCompactor {
         val out = mutableListOf<CompactUiNode>()
         var truncated = false
         var detectedUrl = ""
+        var sawPasswordNode = false
 
         fun visit(node: RawUiNode, depth: Int) {
             if (depth > MAX_DEPTH || out.size >= MAX_ELEMENTS) {
                 truncated = true
                 return
+            }
+
+            if (node.visible && node.isPassword) {
+                sawPasswordNode = true
             }
 
             val shortCls = node.className.substringAfterLast('.').ifEmpty { node.className }
@@ -240,6 +245,13 @@ object ScreenStateCompactor {
         }
 
         roots.forEach { visit(it, 0) }
+        if (sawPasswordNode) {
+            return CompactScreenState(
+                packageName = packageName,
+                isChrome = isChrome,
+                blockedReason = "password"
+            )
+        }
         val state = CompactScreenState(
             packageName = packageName,
             isChrome = isChrome,
