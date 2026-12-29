@@ -53,6 +53,8 @@ import com.jarvis.assistant.ui.orb.OrbConfig
 import com.jarvis.assistant.ui.orb.OrbStyle
 import com.jarvis.assistant.ui.theme.JarvisStatusStyle
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
+import com.jarvis.assistant.ui.theme.crystalGlassCard
+import com.jarvis.assistant.ui.theme.jellyPress
 
 /** Full customization screen for all 5 personalities, default selector, one-tap switch, and voice test. */
 @Composable
