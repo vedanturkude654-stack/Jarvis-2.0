@@ -24,8 +24,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -417,17 +417,25 @@ private fun JarvisAppContent(
     AnimatedContent(
         targetState = screen,
         transitionSpec = {
-            val springFloat = spring<Float>(
-                dampingRatio = Spring.DampingRatioLowBouncy,
-                stiffness = Spring.StiffnessMediumLow
-            )
-            val goingHome = targetState == JarvisScreen.HOME
-            if (goingHome) {
-                (fadeIn(tween(200)) + scaleIn(initialScale = 0.96f, animationSpec = springFloat)) togetherWith
-                    (fadeOut(tween(170)) + slideOutHorizontally { it / 6 })
+            if (uiState.elasticBounceEnabled) {
+                val springFloat = spring<Float>(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+                val springIntOffset = spring<androidx.compose.ui.unit.IntOffset>(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+                val goingHome = targetState == JarvisScreen.HOME
+                if (goingHome) {
+                    (fadeIn(tween(200)) + slideInVertically(animationSpec = springIntOffset) { -it / 10 } + scaleIn(initialScale = 0.96f, animationSpec = springFloat)) togetherWith
+                        (fadeOut(tween(170)) + slideOutVertically { it / 8 })
+                } else {
+                    (fadeIn(tween(220)) + slideInVertically(animationSpec = springIntOffset) { it / 7 } + scaleIn(initialScale = 0.96f, animationSpec = springFloat)) togetherWith
+                        (fadeOut(tween(160)) + scaleOut(targetScale = 0.97f, animationSpec = springFloat))
+                }
             } else {
-                (fadeIn(tween(220)) + slideInHorizontally { it / 8 } + scaleIn(initialScale = 0.98f, animationSpec = springFloat)) togetherWith
-                    (fadeOut(tween(160)) + scaleOut(targetScale = 0.98f, animationSpec = springFloat))
+                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
             }
         },
         label = "jarvis_screen_spring"

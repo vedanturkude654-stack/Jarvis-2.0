@@ -32,9 +32,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jarvis.assistant.service.JarvisUiState
+import com.jarvis.assistant.ui.theme.CrystalGlassInsetSection
+import com.jarvis.assistant.ui.theme.CrystalHairline
 import com.jarvis.assistant.ui.theme.JarvisStatusStyle
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 import com.jarvis.assistant.ui.theme.crystalGlassCard
+import com.jarvis.assistant.ui.theme.jellyPress
 
 /**
  * Interactive setup checklist and complete feature guide for new users.
@@ -156,175 +159,166 @@ fun SetupGuideScreen(
                         }
                     }
 
-                    SectionLabel("1. interactive setup")
+                CrystalGlassInsetSection(header = "1 · Interactive Setup") {
+                    SetupStepRow(
+                        title = "gemini api key",
+                        tag = "required",
+                        detail = "Powers live voice, autonomous multi-step tasks, and live research right inside Jarvis (encrypted on device).",
+                        done = uiState.hasApiKey,
+                        actionLabel = if (uiState.hasApiKey) "edit" else "add key",
+                        onClick = onOpenApiKey
+                    )
+                    CrystalHairline()
 
-                SetupStepRow(
-                    title = "gemini api key",
-                    tag = "required",
-                    detail = "Powers live voice, autonomous multi-step tasks, and live research right inside Jarvis (encrypted on device).",
-                    done = uiState.hasApiKey,
-                    actionLabel = if (uiState.hasApiKey) "edit" else "add key",
-                    onClick = onOpenApiKey
-                )
-                HairlineDivider()
+                    SetupStepRow(
+                        title = "microphone permission",
+                        tag = "required",
+                        detail = "Needed for hands-free \"Hey Jarvis\" detection and live voice conversations.",
+                        done = micGranted,
+                        actionLabel = if (micGranted) "granted" else "allow",
+                        onClick = onRequestMicAndNotif
+                    )
+                    CrystalHairline()
 
-                SetupStepRow(
-                    title = "microphone permission",
-                    tag = "required",
-                    detail = "Needed for hands-free \"Hey Jarvis\" detection and live voice conversations.",
-                    done = micGranted,
-                    actionLabel = if (micGranted) "granted" else "allow",
-                    onClick = onRequestMicAndNotif
-                )
-                HairlineDivider()
+                    SetupStepRow(
+                        title = "notifications",
+                        tag = "recommended",
+                        detail = "Shows the background listening bar with one-tap Talk and Stop buttons.",
+                        done = notifGranted,
+                        actionLabel = if (notifGranted) "granted" else "allow",
+                        onClick = onRequestMicAndNotif
+                    )
+                    CrystalHairline()
 
-                SetupStepRow(
-                    title = "notifications",
-                    tag = "recommended",
-                    detail = "Shows the background listening bar with one-tap Talk and Stop buttons.",
-                    done = notifGranted,
-                    actionLabel = if (notifGranted) "granted" else "allow",
-                    onClick = onRequestMicAndNotif
-                )
-                HairlineDivider()
+                    SetupStepRow(
+                        title = "unrestricted battery",
+                        tag = "recommended",
+                        detail = "Stops Android 12+ from putting background wake listening to sleep when your screen is off.",
+                        done = uiState.batteryUnrestricted,
+                        actionLabel = if (uiState.batteryUnrestricted) "done" else "enable",
+                        onClick = onAllowUnrestrictedBattery
+                    )
+                    CrystalHairline()
 
-                SetupStepRow(
-                    title = "unrestricted battery",
-                    tag = "recommended",
-                    detail = "Stops Android 12+ from putting background wake listening to sleep when your screen is off.",
-                    done = uiState.batteryUnrestricted,
-                    actionLabel = if (uiState.batteryUnrestricted) "done" else "enable",
-                    onClick = onAllowUnrestrictedBattery
-                )
-                HairlineDivider()
+                    SetupStepRow(
+                        title = "screen vision & floating button",
+                        tag = "optional",
+                        detail = "Lets Jarvis read your screen on demand (after Android's capture popup) via a floating J button — never taps or types in other apps, and never saves screenshots.",
+                        done = uiState.overlayGranted,
+                        actionLabel = if (uiState.overlayGranted) "ready" else "allow",
+                        onClick = onOpenScreenVision
+                    )
+                    CrystalHairline()
 
-                SetupStepRow(
-                    title = "screen vision & floating button",
-                    tag = "optional",
-                    detail = "Lets Jarvis read your screen on demand (after Android's capture popup) via a floating J button — never taps or types in other apps, and never saves screenshots.",
-                    done = uiState.overlayGranted,
-                    actionLabel = if (uiState.overlayGranted) "ready" else "allow",
-                    onClick = onOpenScreenVision
-                )
-                HairlineDivider()
+                    SetupStepRow(
+                        title = "voice lock",
+                        tag = "best for crowds",
+                        detail = "Enrolls your voiceprint so strangers or TV audio won't trigger Jarvis or switch personas in crowded places.",
+                        done = uiState.voiceLockEnrolled,
+                        actionLabel = if (uiState.voiceLockEnrolled) "enrolled" else "enroll",
+                        onClick = onOpenVoiceLock
+                    )
+                    CrystalHairline()
 
-                SetupStepRow(
-                    title = "voice lock",
-                    tag = "best for crowds",
-                    detail = "Enrolls your voiceprint so strangers or TV audio won't trigger Jarvis or switch personas in crowded places.",
-                    done = uiState.voiceLockEnrolled,
-                    actionLabel = if (uiState.voiceLockEnrolled) "enrolled" else "enroll",
-                    onClick = onOpenVoiceLock
-                )
-                HairlineDivider()
+                    SetupStepRow(
+                        title = "notification reader",
+                        tag = "optional",
+                        detail = "Lets Morning and Driving routines read unread alerts when you ask.",
+                        done = uiState.notificationListenerEnabled,
+                        actionLabel = if (uiState.notificationListenerEnabled) "on" else "open",
+                        onClick = onOpenNotificationSettings
+                    )
+                    CrystalHairline()
 
-                SetupStepRow(
-                    title = "notification reader",
-                    tag = "optional",
-                    detail = "Lets Morning and Driving routines read unread alerts when you ask.",
-                    done = uiState.notificationListenerEnabled,
-                    actionLabel = if (uiState.notificationListenerEnabled) "on" else "open",
-                    onClick = onOpenNotificationSettings
-                )
-                HairlineDivider()
-
-                // Inline Crowd Filter toggle
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = "crowd noise filter",
-                            fontFamily = FontFamily.SansSerif,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = 16.sp,
-                            color = palette.foreground
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = "Cuts wind/traffic rumble, disables gain boost on background chatter, and applies an adaptive speech gate for noisy areas.",
-                            fontFamily = FontFamily.SansSerif,
-                            fontWeight = FontWeight.Light,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            color = palette.secondary
+                    // Inline Crowd Filter toggle
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "crowd noise filter",
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.Normal,
+                                fontSize = 15.sp,
+                                color = palette.foreground
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = "Cuts wind/traffic rumble, disables gain boost on background chatter, and applies an adaptive speech gate for noisy areas.",
+                                fontFamily = FontFamily.SansSerif,
+                                fontWeight = FontWeight.Light,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                color = palette.secondary
+                            )
+                        }
+                        MonochromeSwitch(
+                            checked = uiState.crowdModeEnabled,
+                            onCheckedChange = onToggleCrowdMode,
+                            testTag = "guide_crowd_mode_switch",
+                            contentDescriptionText = "Crowd noise filter"
                         )
                     }
-                    MonochromeSwitch(
-                        checked = uiState.crowdModeEnabled,
-                        onCheckedChange = onToggleCrowdMode,
-                        testTag = "guide_crowd_mode_switch",
-                        contentDescriptionText = "Crowd noise filter"
+                }
+
+                CrystalGlassInsetSection(header = "2 · Using Jarvis in Crowded Areas") {
+                    GuideParagraph(
+                        heading = "Noise-ready activation",
+                        body = "• Keep \"crowd noise filter\" ON (enabled by default).\n" +
+                            "• Enroll Voice Lock so nearby voices don't trigger Jarvis.\n" +
+                            "• In very loud traffic or markets, swipe down and tap the Jarvis Quick Settings tile (or tap Talk / use \"ask or command...\" silent typing).\n" +
+                            "• Speak clearly ~20–30 cm from your phone's bottom mic, or wear earphones/Bluetooth buds for best accuracy."
                     )
                 }
 
-                HairlineDivider()
-                SectionLabel("2. using jarvis in crowded areas")
+                CrystalGlassInsetSection(header = "3 · Background Voice Activation") {
+                    GuideParagraph(
+                        heading = "Wake phrases & shortcuts",
+                        body = "• Say \"Hey Jarvis\" or \"Ok Jarvis\" (or \"Are Jarvis\" / \"Jarvis aik\" in hinglish+marathi wake pack).\n" +
+                            "• Say \"Activate Friday\" or \"Send Maya\" to switch persona (requires enrolled Voice Lock).\n" +
+                            "• Add the Jarvis Quick Settings tile: swipe down twice → Edit → drag Jarvis into your tiles.\n" +
+                            "• Wake listening pauses automatically during phone calls and resumes when the call ends.\n" +
+                            "• If you reboot your phone, open the notification banner once if Android pauses mic auto-start."
+                    )
+                }
 
-                GuideParagraph(
-                    heading = "Noise-ready activation",
-                    body = "• Keep \"crowd noise filter\" ON (enabled by default).\n" +
-                        "• Enroll Voice Lock so nearby voices don't trigger Jarvis.\n" +
-                        "• In very loud traffic or markets, swipe down and tap the Jarvis Quick Settings tile (or tap Talk / use \"ask or command...\" silent typing).\n" +
-                        "• Speak clearly ~20–30 cm from your phone's bottom mic, or wear earphones/Bluetooth buds for best accuracy."
-                )
-                HairlineDivider()
+                CrystalGlassInsetSection(header = "4 · Agent Mode & Smart Tasks") {
+                    GuideParagraph(
+                        heading = "Safe tool-only multi-step goals",
+                        body = "Give a full goal in Marathi, Hindi, or English — Jarvis shows the plan on screen, runs direct app tools, speaks short updates, lets you steer mid-run, and records deletable task history. Jarvis does NOT use Accessibility permission or tap inside other apps:\n" +
+                            "• \"उद्या सकाळी ७ चा अलार्म लाव आणि अभ्यासाची नोट बनव\"\n" +
+                            "• \"Use Spotify from now\" or \"गाण्यासाठी YouTube वापर\"\n" +
+                            "• \"Play lo-fi study beats\" (remembers your preferred music app)\n" +
+                            "Say \"stop\" or \"थांब\" anytime to cancel remaining steps."
+                    )
+                }
 
-                SectionLabel("3. background voice activation")
-                GuideParagraph(
-                    heading = "Wake phrases & shortcuts",
-                    body = "• Say \"Hey Jarvis\" or \"Ok Jarvis\" (or \"Are Jarvis\" / \"Jarvis aik\" in hinglish+marathi wake pack).\n" +
-                        "• Say \"Activate Friday\" or \"Send Maya\" to switch persona (requires enrolled Voice Lock).\n" +
-                        "• Add the Jarvis Quick Settings tile: swipe down twice → Edit → drag Jarvis into your tiles.\n" +
-                        "• Wake listening pauses automatically during phone calls and resumes when the call ends.\n" +
-                        "• If you reboot your phone, open the notification banner once if Android pauses mic auto-start."
-                )
-                HairlineDivider()
+                CrystalGlassInsetSection(header = "5 · Screen & Image Vision") {
+                    GuideParagraph(
+                        heading = "Camera, gallery, Share menu & floating J",
+                        body = "• Tap camera/gallery on Home, or Share any image to Jarvis to read Hindi, Marathi, or English text, documents, and questions.\n" +
+                            "• Say \"look at my screen\" to start MediaProjection with a visible Stop notification and optional floating J button.\n" +
+                            "• Only one frame is sent when you ask — never saved to disk. Say \"stop looking\" to end screen access."
+                    )
+                }
 
-                SectionLabel("4. agent mode & smart tasks (no accessibility)")
-                GuideParagraph(
-                    heading = "Safe tool-only multi-step goals",
-                    body = "Give a full goal in Marathi, Hindi, or English — Jarvis shows the plan on screen, runs direct app tools, speaks short updates, lets you steer mid-run, and records deletable task history. Jarvis does NOT use Accessibility permission or tap inside other apps:\n" +
-                        "• \"उद्या सकाळी ७ चा अलार्म लाव आणि अभ्यासाची नोट बनव\"\n" +
-                        "• \"Use Spotify from now\" or \"गाण्यासाठी YouTube वापर\"\n" +
-                        "• \"Play lo-fi study beats\" (remembers your preferred music app)\n" +
-                        "Say \"stop\" or \"थांब\" anytime to cancel remaining steps."
-                )
-                HairlineDivider()
-
-                SectionLabel("5. screen & image vision (on demand)")
-                GuideParagraph(
-                    heading = "Camera, gallery, Share menu & floating J",
-                    body = "• Tap camera/gallery on Home, or Share any image to Jarvis to read Hindi, Marathi, or English text, documents, and questions.\n" +
-                        "• Say \"look at my screen\" to start MediaProjection with a visible Stop notification and optional floating J button.\n" +
-                        "• Only one frame is sent when you ask — never saved to disk. Say \"stop looking\" to end screen access."
-                )
-                HairlineDivider()
-
-                SectionLabel("6. try a quick example")
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                CrystalGlassInsetSection(header = "6 · Try a Quick Example") {
                     listOf(
                         "उद्या सकाळी ७ चा अलार्म लाव आणि अभ्यासाची नोट बनव" to "Marathi Agent Mode multi-step plan",
                         "check phone status" to "Check battery, network & volumes",
                         "focus mode" to "Run Focus routine (mute, 25m timer)",
                         "calculate 1450 * 1.18" to "Instant offline math calculator"
-                    ).forEach { (cmd, desc) ->
+                    ).forEachIndexed { idx, (cmd, desc) ->
+                        if (idx > 0) CrystalHairline()
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(onePx, palette.hairline, RoundedCornerShape(12.dp))
-                                .clickable { onTryCommand(cmd) }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .jellyPress { onTryCommand(cmd) }
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -347,40 +341,39 @@ fun SetupGuideScreen(
                             Text(
                                 text = "try",
                                 style = JarvisStatusStyle,
-                                color = palette.foreground
+                                color = aura.badgeAccent
                             )
                         }
                     }
                 }
-                HairlineDivider()
 
-                SectionLabel("7. safety rules")
-                GuideParagraph(
-                    heading = "Always protected",
-                    body = "Jarvis never opens banking, UPI, wallet, authenticator, or password apps, never types passwords/PINs/OTPs, and always asks before sending messages, posting, buying, paying, deleting, or calling unknown numbers."
-                )
+                CrystalGlassInsetSection(header = "7 · Safety Rules") {
+                    GuideParagraph(
+                        heading = "Always protected",
+                        body = "Jarvis never opens banking, UPI, wallet, authenticator, or password apps, never types passwords/PINs/OTPs, and always asks before sending messages, posting, buying, paying, deleting, or calling unknown numbers."
+                    )
+                }
             }
 
-            HairlineDivider()
+            CrystalHairline()
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 14.dp)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 50.dp)
                         .testTag("setup_guide_done_button")
-                        .clip(RoundedCornerShape(25.dp))
-                        .background(palette.foreground)
-                        .clickable(onClick = onComplete),
+                        .crystalGlassCard(shape = RoundedCornerShape(25.dp), emphasized = true, tintColor = aura.badgeAccent)
+                        .jellyPress(onClick = onComplete),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = if (isFirstRun) "start using jarvis" else "done",
                         style = JarvisStatusStyle,
-                        color = palette.background
+                        color = palette.foreground
                     )
                 }
             }
@@ -414,8 +407,8 @@ private fun SetupStepRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 13.dp),
+            .jellyPress(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -485,7 +478,7 @@ private fun GuideParagraph(heading: String, body: String) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(

@@ -404,11 +404,11 @@ fun CrystalGlassInsetSection(
     ) {
         Text(
             text = header.uppercase(),
-            fontFamily = FontFamily.Monospace,
+            fontFamily = FontFamily.SansSerif,
             fontWeight = FontWeight.Medium,
-            fontSize = 10.sp,
-            letterSpacing = 1.8.sp,
-            color = palette.foreground.copy(alpha = 0.48f),
+            fontSize = 10.5.sp,
+            letterSpacing = 1.6.sp,
+            color = palette.foreground.copy(alpha = 0.52f),
             modifier = Modifier.padding(start = 10.dp, top = 16.dp, bottom = 8.dp)
         )
         Column(

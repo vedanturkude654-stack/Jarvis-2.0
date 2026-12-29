@@ -35,12 +35,12 @@ val LocalJarvisPalette = staticCompositionLocalOf {
 
 private val DarkColorScheme = darkColorScheme(
     primary = JarvisColors.White,
-    onPrimary = JarvisColors.Black,
-    background = JarvisColors.Black,
+    onPrimary = CrystalObsidianBase,
+    background = CrystalObsidianBase,
     onBackground = JarvisColors.White,
-    surface = JarvisColors.Black,
+    surface = CrystalObsidianBase,
     onSurface = JarvisColors.White,
-    surfaceVariant = JarvisColors.Black,
+    surfaceVariant = CrystalObsidianBase,
     onSurfaceVariant = JarvisColors.SecondaryGray,
     outline = JarvisColors.HairlineDark,
     outlineVariant = JarvisColors.HairlineDark

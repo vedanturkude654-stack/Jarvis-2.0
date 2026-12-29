@@ -93,8 +93,19 @@ fun PersonaOrbCanvas(
         }
     }
 
+    val crystalCfg = com.jarvis.assistant.ui.theme.LocalCrystalGlass.current
     val fibPoints = remember { generateFibonacciUnitPoints(700) }
-    val aura = remember(persona) { crystalAuraColorsFor(persona) }
+    val aura = remember(persona, crystalCfg.personaAccentsEnabled) {
+        if (crystalCfg.personaAccentsEnabled) {
+            crystalAuraColorsFor(persona)
+        } else {
+            com.jarvis.assistant.ui.theme.PersonaAuraColors(
+                primary = Color.White.copy(alpha = 0.42f),
+                secondary = Color(0xFF94A3B8).copy(alpha = 0.30f),
+                badgeAccent = Color.White
+            )
+        }
+    }
     val energy = (audioLevel.coerceIn(0f, 1f) * 0.9f) + when (state) {
         OrbState.SPEAKING -> 0.40f
         OrbState.LISTENING, OrbState.HEARING_YOU -> 0.28f

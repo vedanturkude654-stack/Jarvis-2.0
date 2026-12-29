@@ -145,7 +145,17 @@ fun HomeScreen(
     val palette = LocalJarvisPalette.current
     val haptics = LocalJarvisHaptics.current
     val settingsCd = stringResource(R.string.cd_settings_link)
-    val aura = remember(uiState.activePersona) { crystalAuraColorsFor(uiState.activePersona) }
+    val aura = remember(uiState.activePersona, uiState.personaAccentsEnabled) {
+        if (uiState.personaAccentsEnabled) {
+            crystalAuraColorsFor(uiState.activePersona)
+        } else {
+            com.jarvis.assistant.ui.theme.PersonaAuraColors(
+                primary = Color.White.copy(alpha = 0.42f),
+                secondary = Color(0xFF94A3B8).copy(alpha = 0.30f),
+                badgeAccent = Color.White
+            )
+        }
+    }
     val isSessionActive = uiState.orbState != OrbState.STANDBY
     val isListeningOrSpeaking = uiState.orbState == OrbState.LISTENING ||
         uiState.orbState == OrbState.HEARING_YOU ||
@@ -237,10 +247,10 @@ fun HomeScreen(
                     )
                     Text(
                         text = wakeLabel,
-                        fontFamily = FontFamily.SansSerif,
+                        fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Normal,
-                        fontSize = 11.5.sp,
-                        letterSpacing = 0.3.sp,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.4.sp,
                         maxLines = 1,
                         color = if (uiState.wakeWordEnabled) Color.White.copy(alpha = 0.88f) else palette.secondary
                     )
@@ -812,19 +822,23 @@ fun HomeScreen(
         // Slide-up translucent History drawer with spring-based vertical stretch/slide-in (drawerStretchUp).
         AnimatedVisibility(
             visible = historyOpen,
-            enter = fadeIn() + slideInVertically(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                ),
-                initialOffsetY = { it }
-            ) + androidx.compose.animation.scaleIn(
-                initialScale = 0.94f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow
+            enter = if (uiState.elasticBounceEnabled) {
+                fadeIn() + slideInVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    ),
+                    initialOffsetY = { it }
+                ) + androidx.compose.animation.scaleIn(
+                    initialScale = 0.94f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
                 )
-            ),
+            } else {
+                fadeIn() + slideInVertically(initialOffsetY = { it })
+            },
             exit = fadeOut() + slideOutVertically(targetOffsetY = { it }),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
