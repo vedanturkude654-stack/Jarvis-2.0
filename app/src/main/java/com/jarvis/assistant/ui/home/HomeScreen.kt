@@ -140,7 +140,11 @@ fun HomeScreen(
     onPickImage: () -> Unit = {},
     onTakePhoto: () -> Unit = {},
     onToggleScreenVision: () -> Unit = {},
-    onDismissVisionResult: () -> Unit = {}
+    onDismissVisionResult: () -> Unit = {},
+    scopedProgress: com.jarvis.assistant.scoped.ProgressEvent? = null,
+    onCancelScopedTask: (String) -> Unit = {},
+    onConfirmScopedDownload: (com.jarvis.assistant.scoped.VerifiedDownloadArtifact) -> Unit = {},
+    onDismissScopedProgress: (String) -> Unit = {}
 ) {
     val palette = LocalJarvisPalette.current
     val haptics = LocalJarvisHaptics.current
@@ -549,6 +553,14 @@ fun HomeScreen(
                             }
                         }
                     }
+
+                    ScopedProgressDock(
+                        event = scopedProgress,
+                        onCancel = onCancelScopedTask,
+                        onConfirmArtifact = onConfirmScopedDownload,
+                        onOpenVerifiedLink = onTapAnswerSource,
+                        onDismiss = onDismissScopedProgress
+                    )
 
                     AnimatedVisibility(
                         visible = uiState.taskProgress != null,

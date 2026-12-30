@@ -248,9 +248,24 @@ class JarvisController private constructor(context: Context) {
     private val _uiState = MutableStateFlow(buildInitialState())
     val uiState: StateFlow<JarvisUiState> = _uiState.asStateFlow()
 
+    private val voiceProgressThrottler = com.jarvis.assistant.scoped.VoiceProgressThrottler()
+
     init {
         toolDispatcher.setGoalRunner { goal, confirmed ->
             agentTaskRunner.runGoal(goal, userConfirmed = confirmed)
+        }
+        com.jarvis.assistant.scoped.ScopedProgressPipeline.setEventListener { event ->
+            val session = activeSession
+            val liveActive = session != null && session.isActive() && !session.isReconnecting()
+            val isSpeaking = JarvisRuntimeState.state.value.phase == AssistantPhase.SPEAKING
+            if (liveActive && voiceProgressThrottler.shouldSpeak(event, isAudioPlaying = isSpeaking)) {
+                val line = voiceProgressThrottler.formatMilestone(
+                    event = event,
+                    language = preferences.getLanguage(),
+                    isFemale = preferences.selectedVoice.value.isFemale
+                )
+                session?.speakShortUpdate(line)
+            }
         }
         val remembered = preferences.activePersona.value
         val profile = personalityStore.profileFor(remembered)
@@ -689,6 +704,24 @@ class JarvisController private constructor(context: Context) {
 
     fun dismissTaskProgress() {
         taskPlanner.clearProgress()
+    }
+
+    fun cancelScopedTask(taskId: String) {
+        toolDispatcher.scopedEngine.cancelScopedTask(taskId)
+    }
+
+    fun confirmOpenScopedDownload(artifact: com.jarvis.assistant.scoped.VerifiedDownloadArtifact) {
+        val opened = toolDispatcher.scopedEngine.openConfirmedArtifact(artifact)
+        if (opened) {
+            ServiceLogBuffer.log("scoped", "user confirmed open/install: ${artifact.fileName} (${artifact.host})")
+            com.jarvis.assistant.scoped.ScopedProgressPipeline.clear(artifact.taskId)
+        } else {
+            showTransientError("No app available to open ${artifact.fileName}.")
+        }
+    }
+
+    fun dismissScopedProgress(taskId: String) {
+        com.jarvis.assistant.scoped.ScopedProgressPipeline.clear(taskId)
     }
 
     fun deleteCustomRoutine(idOrName: String): Boolean =

@@ -497,6 +497,48 @@ object ToolDeclarations {
                 ),
                 listOf("key")
             ))
+            add(decl(
+                "scopedWebResearch",
+                "DOMAIN-LOCKED WEB RESEARCH: Fetches and parses pages STRICTLY within allowedHost (no off-domain redirects or jumping to other websites). Returns grounded excerpts, URLs, confidence, and explicit BLOCKED_DOMAIN or NOT_FOUND_IN_DOMAIN status.",
+                props(
+                    "allowedHost" to strProp("Exact hostname to lock research to (e.g. 'docs.python.org', 'github.com')."),
+                    "query" to strProp("Search query or HTTPS URL inside allowedHost."),
+                    "allowedSubdomains" to boolProp("Allow verified subdomains of allowedHost. Defaults to true."),
+                    "taskId" to strProp("Optional task ID for live tracking and cancellation."),
+                    "maxSteps" to intProp("Max pages/steps inside allowedHost (1-20).")
+                ),
+                listOf("allowedHost", "query")
+            ))
+            add(decl(
+                "scopedSoftwareDownload",
+                "VERIFIED DOMAIN-LOCKED DOWNLOAD: Downloads a file STRICTLY from allowedHost via HTTPS + Android DownloadManager, verifies size and SHA-256 via MediaStore, and blocks auto-install behind a mandatory user confirmation sheet.",
+                props(
+                    "allowedHost" to strProp("Exact official hostname to lock download to (e.g. 'github.com', 'f-droid.org')."),
+                    "urlOrQuery" to strProp("Direct HTTPS file URL or official download page URL inside allowedHost."),
+                    "allowedSubdomains" to boolProp("Allow verified subdomains of allowedHost. Defaults to true."),
+                    "taskId" to strProp("Optional task ID for live tracking and cancellation.")
+                ),
+                listOf("allowedHost", "urlOrQuery")
+            ))
+            add(decl(
+                "scopedMediaLookup",
+                "DOMAIN-LOCKED MEDIA METADATA: Looks up title, duration, and deep-link metadata strictly on allowedHost without scraping piracy or torrent mirrors.",
+                props(
+                    "allowedHost" to strProp("Exact official media host (e.g. 'youtube.com', 'open.spotify.com')."),
+                    "query" to strProp("Title or HTTPS URL strictly inside allowedHost."),
+                    "allowedSubdomains" to boolProp("Allow verified subdomains of allowedHost. Defaults to true."),
+                    "taskId" to strProp("Optional task ID for live tracking and cancellation.")
+                ),
+                listOf("allowedHost", "query")
+            ))
+            add(decl(
+                "cancelScopedTask",
+                "Immediately aborts active network calls, DownloadManager jobs, and step loops for a running domain-locked task.",
+                props(
+                    "taskId" to strProp("Task ID to abort, or 'all' to cancel every active scoped task.")
+                ),
+                listOf("taskId")
+            ))
         }
 
         val toolObj = JsonObject().apply {

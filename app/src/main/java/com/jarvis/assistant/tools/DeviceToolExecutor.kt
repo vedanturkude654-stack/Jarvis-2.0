@@ -108,6 +108,14 @@ class DeviceToolExecutor(context: Context) {
         if (scheme != "http" && scheme != "https") {
             return err("blocked_url_scheme")
         }
+        val domainBlocker = com.jarvis.assistant.scoped.DomainLockPolicy.checkActiveNavigation(raw)
+        if (domainBlocker != com.jarvis.assistant.scoped.ScopedBlocker.NONE) {
+            return JsonObject().apply {
+                addProperty("ok", false)
+                addProperty("error", domainBlocker.code)
+                addProperty("message", "Blocked off-domain navigation outside ${com.jarvis.assistant.scoped.DomainLockPolicy.activeLock?.allowedHost.orEmpty()}.")
+            }
+        }
         val intent = Intent(Intent.ACTION_VIEW, uri).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }

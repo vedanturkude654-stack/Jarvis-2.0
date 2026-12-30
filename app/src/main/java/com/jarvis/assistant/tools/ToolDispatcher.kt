@@ -50,6 +50,8 @@ class ToolDispatcher(
 ) {
     private val deviceExecutor = DeviceToolExecutor(context)
     private val screenExecutor = ScreenToolExecutor(planner)
+    val scopedEngine: com.jarvis.assistant.scoped.ScopedAgentEngine =
+        com.jarvis.assistant.scoped.ScopedAgentEngine(context)
     private val localMusicExecutor by lazy {
         musicExecutor ?: MusicToolExecutor(context, appPrefsStore ?: AppPreferencesStore(context))
     }
@@ -65,6 +67,7 @@ class ToolDispatcher(
 
     fun cancelCurrentTask() {
         planner.cancel()
+        scopedEngine.cancelScopedTask("all")
     }
 
     suspend fun execute(name: String, args: JsonObject): ToolOutcome {
@@ -181,6 +184,10 @@ class ToolDispatcher(
             "save_memory" -> handleSaveMemory(args)
             "recall_memories" -> handleRecallMemories(args)
             "forget_memory" -> handleForgetMemory(args)
+            "scopedWebResearch" -> handleScopedWebResearch(args)
+            "scopedSoftwareDownload" -> handleScopedSoftwareDownload(args)
+            "scopedMediaLookup" -> handleScopedMediaLookup(args)
+            "cancelScopedTask" -> handleCancelScopedTask(args)
             else -> ToolOutcome(JsonObject().apply {
                 addProperty("ok", false)
                 addProperty("error", "unknown_tool")
@@ -831,6 +838,111 @@ class ToolDispatcher(
             addProperty("ok", true)
             addProperty("removed_count", removed)
         })
+    }
+
+    private suspend fun handleScopedWebResearch(args: JsonObject): ToolOutcome {
+        val allowedHost = args.get("allowedHost")?.asString?.trim().orEmpty()
+        val query = args.get("query")?.asString?.trim().orEmpty()
+        val allowedSubdomains = args.get("allowedSubdomains")?.asBoolean ?: true
+        val maxSteps = args.get("maxSteps")?.asInt ?: 20
+        val taskId = args.get("taskId")?.asString?.trim().takeUnless { it.isNullOrBlank() }
+            ?: "research_${System.currentTimeMillis()}"
+        val req = com.jarvis.assistant.scoped.ScopedTaskRequest(
+            taskId = taskId,
+            allowedHost = allowedHost,
+            allowedSubdomains = allowedSubdomains,
+            mode = com.jarvis.assistant.scoped.TaskMode.RESEARCH,
+            queryOrUrl = query,
+            maxSteps = maxSteps
+        )
+        return scopedResultToOutcome(scopedEngine.scopedWebResearch(req))
+    }
+
+    private suspend fun handleScopedSoftwareDownload(args: JsonObject): ToolOutcome {
+        val allowedHost = args.get("allowedHost")?.asString?.trim().orEmpty()
+        val urlOrQuery = args.get("urlOrQuery")?.asString?.trim().orEmpty()
+        val allowedSubdomains = args.get("allowedSubdomains")?.asBoolean ?: true
+        val taskId = args.get("taskId")?.asString?.trim().takeUnless { it.isNullOrBlank() }
+            ?: "download_${System.currentTimeMillis()}"
+        val req = com.jarvis.assistant.scoped.ScopedTaskRequest(
+            taskId = taskId,
+            allowedHost = allowedHost,
+            allowedSubdomains = allowedSubdomains,
+            mode = com.jarvis.assistant.scoped.TaskMode.SOFTWARE_DOWNLOAD,
+            queryOrUrl = urlOrQuery
+        )
+        return scopedResultToOutcome(scopedEngine.scopedSoftwareDownload(req))
+    }
+
+    private suspend fun handleScopedMediaLookup(args: JsonObject): ToolOutcome {
+        val allowedHost = args.get("allowedHost")?.asString?.trim().orEmpty()
+        val query = args.get("query")?.asString?.trim().orEmpty()
+        val allowedSubdomains = args.get("allowedSubdomains")?.asBoolean ?: true
+        val taskId = args.get("taskId")?.asString?.trim().takeUnless { it.isNullOrBlank() }
+            ?: "media_${System.currentTimeMillis()}"
+        val req = com.jarvis.assistant.scoped.ScopedTaskRequest(
+            taskId = taskId,
+            allowedHost = allowedHost,
+            allowedSubdomains = allowedSubdomains,
+            mode = com.jarvis.assistant.scoped.TaskMode.MEDIA_LOOKUP,
+            queryOrUrl = query
+        )
+        return scopedResultToOutcome(scopedEngine.scopedMediaLookup(req))
+    }
+
+    private fun handleCancelScopedTask(args: JsonObject): ToolOutcome {
+        val taskId = args.get("taskId")?.asString?.trim().orEmpty().ifEmpty { "all" }
+        val cancelled = scopedEngine.cancelScopedTask(taskId)
+        return ToolOutcome(JsonObject().apply {
+            addProperty("ok", true)
+            addProperty("task_id", taskId)
+            addProperty("cancelled", cancelled)
+            addProperty("result", if (cancelled) "Cancelled scoped task $taskId." else "No active scoped task matched $taskId.")
+        })
+    }
+
+    private fun scopedResultToOutcome(res: com.jarvis.assistant.scoped.ScopedTaskResult): ToolOutcome {
+        val obj = JsonObject().apply {
+            addProperty("ok", res.ok)
+            addProperty("task_id", res.taskId)
+            addProperty("mode", res.mode.name)
+            addProperty("allowed_host", res.allowedHost)
+            addProperty("blocker", res.blocker.code)
+            addProperty("confidence", res.confidence)
+            addProperty("result", res.summary)
+            addProperty("message", res.summary)
+            res.deepLinkUrl?.let { addProperty("deep_link_url", it) }
+            if (res.excerpts.isNotEmpty()) {
+                add("excerpts", JsonArray().apply {
+                    res.excerpts.forEach { ex ->
+                        add(JsonObject().apply {
+                            addProperty("title", ex.title)
+                            addProperty("url", ex.url)
+                            addProperty("snippet", ex.snippet)
+                        })
+                    }
+                })
+            }
+            res.download?.let { dl ->
+                add("download", JsonObject().apply {
+                    addProperty("file_name", dl.fileName)
+                    addProperty("host", dl.host)
+                    addProperty("source_url", dl.sourceUrl)
+                    addProperty("media_store_uri", dl.mediaStoreUri)
+                    addProperty("mime_type", dl.mimeType)
+                    addProperty("size_bytes", dl.sizeBytes)
+                    addProperty("sha256", dl.sha256Hex)
+                    addProperty("is_installable_package", dl.isInstallablePackage)
+                    addProperty("auto_install_blocked", true)
+                })
+            }
+            if (res.metadata.isNotEmpty()) {
+                add("metadata", JsonObject().apply {
+                    res.metadata.forEach { (k, v) -> addProperty(k, v) }
+                })
+            }
+        }
+        return ToolOutcome(obj)
     }
 
     private fun parseArgsObject(raw: String): JsonObject =

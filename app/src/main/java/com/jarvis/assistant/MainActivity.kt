@@ -454,42 +454,50 @@ private fun JarvisAppContent(
         label = "jarvis_screen_spring"
     ) { current ->
         when (current) {
-            JarvisScreen.HOME -> HomeScreen(
-                uiState = uiState,
-                orbConfig = orbConfig,
-                routines = routines,
-                recentTurns = recentTurns,
-                onOrbClick = { controller.onOrbTapped() },
-                onOpenSettings = {
-                    guideSubReturn = JarvisScreen.SETTINGS
-                    screen = JarvisScreen.SETTINGS
-                },
-                onToggleWakeWord = { controller.setWakeWordEnabled(it) },
-                onRunRoutine = { routine -> controller.runRoutine(routine) },
-                onSubmitCommand = { cmd -> controller.submitCommand(cmd) },
-                onCancelTask = { controller.cancelCurrentTask() },
-                onDismissTaskProgress = { controller.dismissTaskProgress() },
-                onToggleDebug = { controller.toggleDebugVisible() },
-                onSelectDebugState = { controller.setDebugState(it) },
-                onChangeDebugAudio = { controller.setDebugAudioLevel(it) },
-                onTogglePulse = { controller.togglePulseEnabled() },
-                onCyclePersona = { controller.cycleDebugPersona() },
-                onSwitchPersona = { persona -> controller.applyPersonaAtomically(persona) },
-                onToggleSfxMute = { muted -> controller.setSfxMuted(muted) },
-                onTapAnswerSource = { url -> controller.openUserTappedLink(url) },
-                onTapAnswerSuggestion = { suggestion -> controller.runInAppSearch(suggestion) },
-                onDismissAnswer = { controller.dismissLatestAnswer() },
-                onPickImage = onPickImage,
-                onTakePhoto = onTakePhoto,
-                onToggleScreenVision = {
-                    if (uiState.screenVisionActive) {
-                        onStopScreenVision()
-                    } else {
-                        onRequestScreenVision()
-                    }
-                },
-                onDismissVisionResult = { controller.dismissVisionResult() }
-            )
+            JarvisScreen.HOME -> {
+                val scopedProgress by com.jarvis.assistant.scoped.ScopedProgressPipeline.progress
+                    .collectAsStateWithLifecycle()
+                HomeScreen(
+                    uiState = uiState,
+                    orbConfig = orbConfig,
+                    routines = routines,
+                    recentTurns = recentTurns,
+                    onOrbClick = { controller.onOrbTapped() },
+                    onOpenSettings = {
+                        guideSubReturn = JarvisScreen.SETTINGS
+                        screen = JarvisScreen.SETTINGS
+                    },
+                    onToggleWakeWord = { controller.setWakeWordEnabled(it) },
+                    onRunRoutine = { routine -> controller.runRoutine(routine) },
+                    onSubmitCommand = { cmd -> controller.submitCommand(cmd) },
+                    onCancelTask = { controller.cancelCurrentTask() },
+                    onDismissTaskProgress = { controller.dismissTaskProgress() },
+                    onToggleDebug = { controller.toggleDebugVisible() },
+                    onSelectDebugState = { controller.setDebugState(it) },
+                    onChangeDebugAudio = { controller.setDebugAudioLevel(it) },
+                    onTogglePulse = { controller.togglePulseEnabled() },
+                    onCyclePersona = { controller.cycleDebugPersona() },
+                    onSwitchPersona = { persona -> controller.applyPersonaAtomically(persona) },
+                    onToggleSfxMute = { muted -> controller.setSfxMuted(muted) },
+                    onTapAnswerSource = { url -> controller.openUserTappedLink(url) },
+                    onTapAnswerSuggestion = { suggestion -> controller.runInAppSearch(suggestion) },
+                    onDismissAnswer = { controller.dismissLatestAnswer() },
+                    onPickImage = onPickImage,
+                    onTakePhoto = onTakePhoto,
+                    onToggleScreenVision = {
+                        if (uiState.screenVisionActive) {
+                            onStopScreenVision()
+                        } else {
+                            onRequestScreenVision()
+                        }
+                    },
+                    onDismissVisionResult = { controller.dismissVisionResult() },
+                    scopedProgress = scopedProgress,
+                    onCancelScopedTask = { taskId -> controller.cancelScopedTask(taskId) },
+                    onConfirmScopedDownload = { artifact -> controller.confirmOpenScopedDownload(artifact) },
+                    onDismissScopedProgress = { taskId -> controller.dismissScopedProgress(taskId) }
+                )
+            }
 
             JarvisScreen.SETTINGS -> SettingsScreen(
                 uiState = uiState,

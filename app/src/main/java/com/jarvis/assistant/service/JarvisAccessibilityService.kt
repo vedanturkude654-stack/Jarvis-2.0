@@ -439,7 +439,12 @@ class JarvisAccessibilityService : AccessibilityService() {
         val rawTrees = roots.map { (_, root) ->
             toRawUiNode(root, depth = 0)
         }
-        return com.jarvis.assistant.planner.ScreenStateCompactor.compact(primaryPkg, rawTrees)
+        val compact = com.jarvis.assistant.planner.ScreenStateCompactor.compact(primaryPkg, rawTrees)
+        val navBlocker = com.jarvis.assistant.scoped.DomainLockPolicy.checkActiveNavigation(compact.pageUrl)
+        if (navBlocker != com.jarvis.assistant.scoped.ScopedBlocker.NONE) {
+            return compact.copy(blockedReason = navBlocker.code)
+        }
+        return compact
     }
 
     private fun toRawUiNode(node: AccessibilityNodeInfo, depth: Int): com.jarvis.assistant.planner.RawUiNode {
