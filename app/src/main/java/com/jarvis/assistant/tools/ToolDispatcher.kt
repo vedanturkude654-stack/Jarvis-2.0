@@ -69,7 +69,31 @@ class ToolDispatcher(
 
     suspend fun execute(name: String, args: JsonObject): ToolOutcome {
         ServiceLogBuffer.log("tool", "call $name")
-        return executeInternal(name, args, allowNestedBatch = true)
+        com.jarvis.assistant.service.JarvisRuntimeState.setExecuting(
+            toolName = name,
+            label = com.jarvis.assistant.planner.AgentTaskRunner.humanLabelFor(name, args)
+        )
+        return try {
+            val outcome = executeInternal(name, args, allowNestedBatch = true)
+            val ok = outcome.response.get("ok")?.asBoolean != false
+            if (ok) {
+                val doneMsg = outcome.response.get("result")?.asString
+                    ?: outcome.response.get("status")?.asString
+                    ?: outcome.response.get("message")?.asString
+                    ?: "done"
+                com.jarvis.assistant.service.JarvisRuntimeState.setDone(doneMsg)
+            } else {
+                val errMsg = outcome.response.get("message")?.asString
+                    ?: outcome.response.get("error")?.asString
+                    ?: "error"
+                com.jarvis.assistant.service.JarvisRuntimeState.setError(errMsg)
+            }
+            outcome
+        } catch (t: Throwable) {
+            val msg = t.message ?: t::class.java.simpleName
+            com.jarvis.assistant.service.JarvisRuntimeState.setError(msg)
+            throw t
+        }
     }
 
     private suspend fun executeInternal(

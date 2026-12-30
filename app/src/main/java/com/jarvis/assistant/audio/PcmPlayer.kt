@@ -39,11 +39,25 @@ class PcmPlayer(
     }
 
     private fun applyPlaybackParams(track: AudioTrack, speed: Float, pitch: Float) {
+        if (kotlin.math.abs(speed - 1.0f) < 0.01f && kotlin.math.abs(pitch - 1.0f) < 0.01f) {
+            return
+        }
         runCatching {
             val params = PlaybackParams()
                 .setSpeed(speed)
                 .setPitch(pitch)
             track.playbackParams = params
+        }
+    }
+
+    /** Ensures AudioTrack remains active and playing (e.g., right after launching another app). */
+    fun ensureActive() {
+        if (!running.get()) return
+        synchronized(trackLock) {
+            val track = audioTrack ?: createTrack().also { audioTrack = it }
+            if (track != null && track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                runCatching { track.play() }
+            }
         }
     }
 
@@ -82,6 +96,9 @@ class PcmPlayer(
                 synchronized(trackLock) {
                     val activeTrack = audioTrack
                     if (activeTrack != null && chunk.gen == generation.get()) {
+                        if (activeTrack.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                            runCatching { activeTrack.play() }
+                        }
                         activeTrack.write(chunk.bytes, 0, chunk.bytes.size, AudioTrack.WRITE_BLOCKING)
                     }
                 }
@@ -94,6 +111,7 @@ class PcmPlayer(
         queue.offer(Chunk(generation.get(), pcmBytes))
     }
 
+    /** Strictly calls pause() + flush() on interrupted: true so chunks never overlap or pitch-shift. */
     fun interrupt() {
         generation.incrementAndGet()
         queue.clear()
@@ -104,7 +122,6 @@ class PcmPlayer(
                 runCatching {
                     track.pause()
                     track.flush()
-                    track.play()
                 }
             }
         }

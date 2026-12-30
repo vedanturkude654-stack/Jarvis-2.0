@@ -38,6 +38,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.jarvis.assistant.service.JarvisController
 import com.jarvis.assistant.service.JarvisForegroundService
 import com.jarvis.assistant.ui.home.HomeScreen
@@ -144,20 +145,32 @@ class MainActivity : ComponentActivity() {
         handleLaunchIntent(intent)
 
         setContent {
-            val uiState by controller.uiState.collectAsState()
-            val orbConfig by controller.orbPresetStore.config.collectAsState()
-            val orbPresets by controller.orbPresetStore.presets.collectAsState()
-            val profiles by controller.personalityStore.profiles.collectAsState()
-            val memories by controller.memoryStore.memories.collectAsState()
-            val recentTurns by controller.memoryStore.recentTurns.collectAsState()
-            val routines by controller.routineStore.routines.collectAsState()
-            val notes by controller.noteStore.notes.collectAsState()
-            val taskHistory by controller.taskHistoryStore.entries.collectAsState()
-            val playingVoice by controller.voicePreviewPlayer.playingVoice.collectAsState()
-            val previewError by controller.voicePreviewPlayer.previewError.collectAsState()
-            val serviceStatus by com.jarvis.assistant.service.ServiceLogBuffer.status.collectAsState()
-            val serviceError by com.jarvis.assistant.service.ServiceLogBuffer.lastError.collectAsState()
-            val serviceLogs by com.jarvis.assistant.service.ServiceLogBuffer.entries.collectAsState()
+            val runtimeSnapshot by com.jarvis.assistant.service.JarvisRuntimeState.state
+                .collectAsStateWithLifecycle()
+            val uiState by controller.uiState.collectAsStateWithLifecycle()
+            val orbConfig by controller.orbPresetStore.config.collectAsStateWithLifecycle()
+            val orbPresets by controller.orbPresetStore.presets.collectAsStateWithLifecycle()
+            val profiles by controller.personalityStore.profiles.collectAsStateWithLifecycle()
+            val memories by controller.memoryStore.memories.collectAsStateWithLifecycle()
+            val recentTurns by controller.memoryStore.recentTurns.collectAsStateWithLifecycle()
+            val routines by controller.routineStore.routines.collectAsStateWithLifecycle()
+            val notes by controller.noteStore.notes.collectAsStateWithLifecycle()
+            val taskHistory by controller.taskHistoryStore.entries.collectAsStateWithLifecycle()
+            val playingVoice by controller.voicePreviewPlayer.playingVoice.collectAsStateWithLifecycle()
+            val previewError by controller.voicePreviewPlayer.previewError.collectAsStateWithLifecycle()
+            val serviceStatus by com.jarvis.assistant.service.ServiceLogBuffer.status.collectAsStateWithLifecycle()
+            val serviceError by com.jarvis.assistant.service.ServiceLogBuffer.lastError.collectAsStateWithLifecycle()
+            val serviceLogs by com.jarvis.assistant.service.ServiceLogBuffer.entries.collectAsStateWithLifecycle()
+            // Bind live singleton phase/status so Compose UI updates immediately without reopening.
+            val mergedUiState = androidx.compose.runtime.remember(uiState, runtimeSnapshot) {
+                uiState.copy(
+                    orbState = if (runtimeSnapshot.updatedAtMs > 0L) runtimeSnapshot.orbState else uiState.orbState,
+                    statusText = if (runtimeSnapshot.updatedAtMs > 0L && uiState.transientError == null) {
+                        runtimeSnapshot.statusText
+                    } else uiState.statusText,
+                    audioLevel = if (runtimeSnapshot.audioLevel > 0f) runtimeSnapshot.audioLevel else uiState.audioLevel
+                )
+            }
 
             val lifecycleOwner = LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner) {
@@ -185,7 +198,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 JarvisAppContent(
                     controller = controller,
-                    uiState = uiState,
+                    uiState = mergedUiState,
                     orbConfig = orbConfig,
                     orbPresets = orbPresets,
                     profiles = profiles,

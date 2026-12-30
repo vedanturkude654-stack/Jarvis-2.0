@@ -28,11 +28,17 @@ class AudioSessionRouter(context: Context) {
 
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(attrs)
+            .setAcceptsDelayedFocusGain(true)
             .setOnAudioFocusChangeListener { change ->
-                if (change == AudioManager.AUDIOFOCUS_LOSS ||
-                    change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-                ) {
-                    onFocusLost?.invoke()
+                when (change) {
+                    // Stop only on permanent focus loss (e.g., phone call).
+                    // Opening another app sends AUDIOFOCUS_LOSS_TRANSIENT; keep AudioTrack alive
+                    // so spoken tool confirmation plays immediately.
+                    AudioManager.AUDIOFOCUS_LOSS -> onFocusLost?.invoke()
+                    AudioManager.AUDIOFOCUS_GAIN,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT -> {
+                        if (active) routeToPreferredOutput()
+                    }
                 }
             }
             .build()
@@ -42,6 +48,21 @@ class AudioSessionRouter(context: Context) {
         audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         routeToPreferredOutput()
         active = true
+        return granted
+    }
+
+    /** Re-asserts transient audio focus right after a device/Accessibility tool launches another app. */
+    fun reassertVoiceFocus(): Boolean {
+        val req = focusRequest ?: return false
+        val granted = runCatching {
+            audioManager.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }.getOrDefault(false)
+        if (active) {
+            runCatching {
+                audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                routeToPreferredOutput()
+            }
+        }
         return granted
     }
 

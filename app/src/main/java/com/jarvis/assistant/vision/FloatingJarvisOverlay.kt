@@ -38,7 +38,9 @@ class FloatingJarvisOverlay(
 ) {
     private val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var stateJob: kotlinx.coroutines.Job? = null
+    private var panelStatusView: TextView? = null
 
     private var bubbleView: View? = null
     private var panelView: View? = null
@@ -49,6 +51,7 @@ class FloatingJarvisOverlay(
     fun show() {
         mainHandler.post {
             if (shown) return@post
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
             val size = dp(52)
             val params = WindowManager.LayoutParams(
                 size,
@@ -113,15 +116,37 @@ class FloatingJarvisOverlay(
             bubbleView = badge
             runCatching { wm.addView(badge, params) }
             shown = true
+            startObservingRuntimeState(badge)
+        }
+    }
+
+    private fun startObservingRuntimeState(badge: TextView) {
+        stateJob?.cancel()
+        stateJob = scope.launch {
+            com.jarvis.assistant.service.JarvisRuntimeState.state.collect { snap ->
+                val ringColor = when (snap.phase) {
+                    com.jarvis.assistant.service.AssistantPhase.LISTENING -> Color.parseColor("#38BDF8")
+                    com.jarvis.assistant.service.AssistantPhase.EXECUTING,
+                    com.jarvis.assistant.service.AssistantPhase.THINKING -> Color.parseColor("#F59E0B")
+                    com.jarvis.assistant.service.AssistantPhase.SPEAKING -> Color.parseColor("#34D399")
+                    com.jarvis.assistant.service.AssistantPhase.ERROR -> Color.parseColor("#F87171")
+                    else -> Color.parseColor("#333333")
+                }
+                (badge.background as? GradientDrawable)?.setStroke(dp(2), ringColor)
+                panelStatusView?.text = "JARVIS · ${snap.phase.label.uppercase()} · ${snap.statusText}"
+            }
         }
     }
 
     fun hide() {
+        stateJob?.cancel()
+        stateJob = null
         scope.cancel()
         mainHandler.post {
             hidePanelInternal()
             bubbleView?.let { v -> runCatching { wm.removeView(v) } }
             bubbleView = null
+            panelStatusView = null
             shown = false
         }
     }
@@ -135,6 +160,7 @@ class FloatingJarvisOverlay(
     }
 
     private fun hidePanelInternal() {
+        panelStatusView = null
         panelView?.let { v -> runCatching { wm.removeView(v) } }
         panelView = null
     }
@@ -167,13 +193,15 @@ class FloatingJarvisOverlay(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val currentSnap = com.jarvis.assistant.service.JarvisRuntimeState.state.value
         val title = TextView(context).apply {
-            text = "JARVIS SCREEN VISION"
+            text = "JARVIS · ${currentSnap.phase.label.uppercase()} · ${currentSnap.statusText}"
             setTextColor(Color.WHITE)
             typeface = Typeface.MONOSPACE
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
+        panelStatusView = title
         val stopBtn = chip("stop looking", highlighted = false) {
             onStopLooking()
         }

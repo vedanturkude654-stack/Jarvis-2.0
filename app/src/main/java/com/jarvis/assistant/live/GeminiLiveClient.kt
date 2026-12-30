@@ -152,18 +152,10 @@ class GeminiLiveClient(
 
     fun sendToolResponse(callId: String, name: String, responseObj: JsonObject): Boolean {
         val ws = webSocket ?: return false
-        val payload = JsonObject().apply {
-            add("toolResponse", JsonObject().apply {
-                add("functionResponses", JsonArray().apply {
-                    add(JsonObject().apply {
-                        addProperty("id", callId)
-                        addProperty("name", name)
-                        add("response", responseObj)
-                    })
-                })
-            })
-        }
-        return ws.send(gson.toJson(payload))
+        val json = buildToolResponseJson(callId, name, responseObj)
+        runCatching { android.util.Log.d(LIVE_LOG_TAG, "OUT toolResponse: $json") }
+        com.jarvis.assistant.service.ServiceLogBuffer.log("tool_ws", "OUT toolResponse id=$callId name=$name")
+        return ws.send(json)
     }
 
     fun close() {
@@ -178,47 +170,25 @@ class GeminiLiveClient(
         includeTools: Boolean,
         crowdMode: Boolean,
         modelName: String
-    ): JsonObject = JsonObject().apply {
-        add("setup", JsonObject().apply {
-            addProperty("model", modelName)
-            add("generationConfig", JsonObject().apply {
-                add("responseModalities", JsonArray().apply { add("AUDIO") })
-                add("speechConfig", JsonObject().apply {
-                    add("voiceConfig", JsonObject().apply {
-                        add("prebuiltVoiceConfig", JsonObject().apply {
-                            addProperty("voiceName", voice.voiceName)
-                        })
-                    })
-                })
-            })
-            add("systemInstruction", JsonObject().apply {
-                add("parts", JsonArray().apply {
-                    add(JsonObject().apply { addProperty("text", systemInstruction) })
-                })
-            })
-            add("realtimeInputConfig", JsonObject().apply {
-                add("automaticActivityDetection", JsonObject().apply {
-                    addProperty("disabled", false)
-                    addProperty("silenceDurationMs", if (crowdMode) 950 else 700)
-                })
-            })
-            add("inputAudioTranscription", JsonObject())
-            add("outputAudioTranscription", JsonObject())
-            if (includeTools) {
-                add("tools", ToolDeclarations.buildToolsArray())
-            }
-        })
-    }
+    ): JsonObject = buildSetupPayloadJson(
+        voice = voice,
+        systemInstruction = systemInstruction,
+        includeTools = includeTools,
+        crowdMode = crowdMode,
+        modelName = modelName
+    )
 
     private fun handleJsonMessage(raw: String, listener: GeminiLiveListener) {
         val root = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull() ?: return
 
         if (root.has("setupComplete")) {
+            runCatching { android.util.Log.d(LIVE_LOG_TAG, "IN setupComplete") }
             listener.onSetupComplete()
             return
         }
 
         if (root.has("goAway")) {
+            runCatching { android.util.Log.d(LIVE_LOG_TAG, "IN goAway") }
             listener.onGoAway()
         }
 
@@ -228,12 +198,14 @@ class GeminiLiveClient(
             val name = call.get("name")?.asString.orEmpty()
             val args = call.getAsJsonObject("args") ?: JsonObject()
             if (name.isNotBlank()) {
+                runCatching { android.util.Log.d(LIVE_LOG_TAG, "IN toolCall id=$id name=$name") }
                 listener.onToolCall(id, name, args)
             }
         }
 
         val serverContent = root.getAsJsonObject("serverContent") ?: return
         if (serverContent.get("interrupted")?.asBoolean == true) {
+            runCatching { android.util.Log.d(LIVE_LOG_TAG, "IN serverContent interrupted=true") }
             listener.onInterrupted()
         }
 
@@ -257,12 +229,16 @@ class GeminiLiveClient(
                 if (!data.isNullOrBlank() && (mime.contains("pcm", true) || mime.contains("audio", true))) {
                     val bytes = runCatching { Base64.decode(data, Base64.DEFAULT) }.getOrNull()
                     if (bytes != null && bytes.isNotEmpty()) {
+                        runCatching {
+                            android.util.Log.d(LIVE_LOG_TAG, "IN serverContent audio chunk bytes=${bytes.size} mime=$mime")
+                        }
                         listener.onAudioPcm(bytes)
                     }
                 }
             }
 
         if (serverContent.get("turnComplete")?.asBoolean == true) {
+            runCatching { android.util.Log.d(LIVE_LOG_TAG, "IN serverContent turnComplete=true") }
             listener.onTurnComplete()
         }
     }
@@ -274,9 +250,89 @@ class GeminiLiveClient(
 
     companion object {
         const val ENDPOINT_BASE = GeminiApiDiagnostics.LIVE_WS_ENDPOINT
+        const val LIVE_LOG_TAG = "JarvisLive"
+        const val DEFAULT_TEMPERATURE = 0.4
         val LIVE_MODEL: String = GeminiApiDiagnostics.LIVE_MODELS.first()
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private const val TEST_TIMEOUT_MS = 10_000L
+
+        /** Builds the setup JSON payload with locked temperature=0.4 and prebuilt voiceName. */
+        fun buildSetupPayloadJson(
+            voice: VoiceOption,
+            systemInstruction: String,
+            includeTools: Boolean,
+            crowdMode: Boolean = false,
+            modelName: String = LIVE_MODEL
+        ): JsonObject = JsonObject().apply {
+            add("setup", JsonObject().apply {
+                addProperty("model", modelName)
+                add("generationConfig", JsonObject().apply {
+                    addProperty("temperature", DEFAULT_TEMPERATURE)
+                    add("responseModalities", JsonArray().apply { add("AUDIO") })
+                    add("speechConfig", JsonObject().apply {
+                        add("voiceConfig", JsonObject().apply {
+                            add("prebuiltVoiceConfig", JsonObject().apply {
+                                addProperty("voiceName", voice.voiceName)
+                            })
+                        })
+                    })
+                })
+                add("systemInstruction", JsonObject().apply {
+                    add("parts", JsonArray().apply {
+                        add(JsonObject().apply { addProperty("text", systemInstruction) })
+                    })
+                })
+                add("realtimeInputConfig", JsonObject().apply {
+                    add("automaticActivityDetection", JsonObject().apply {
+                        addProperty("disabled", false)
+                        addProperty("silenceDurationMs", if (crowdMode) 950 else 700)
+                    })
+                })
+                add("inputAudioTranscription", JsonObject())
+                add("outputAudioTranscription", JsonObject())
+                if (includeTools) {
+                    add("tools", ToolDeclarations.buildToolsArray())
+                }
+            })
+        }
+
+        /**
+         * Builds the exact camelCase Gemini Live toolResponse JSON payload copying `id` and `name`
+         * verbatim and guaranteeing a human-readable `"result"` statusMessage for immediate voice confirmation.
+         */
+        fun buildToolResponseJson(callId: String, name: String, responseObj: JsonObject): String {
+            val statusMessage = when {
+                responseObj.has("result") && !responseObj.get("result").isJsonNull ->
+                    responseObj.get("result").asString.takeIf { it.isNotBlank() }
+                responseObj.has("message") && !responseObj.get("message").isJsonNull ->
+                    responseObj.get("message").asString.takeIf { it.isNotBlank() }
+                responseObj.has("status") && !responseObj.get("status").isJsonNull ->
+                    responseObj.get("status").asString.takeIf { it.isNotBlank() }
+                responseObj.has("error") && !responseObj.get("error").isJsonNull ->
+                    "error: ${responseObj.get("error").asString}"
+                responseObj.get("ok")?.asBoolean == true -> "done"
+                else -> "completed"
+            } ?: "done"
+
+            val normalizedResponse = responseObj.deepCopy().apply {
+                if (!has("result") || get("result").isJsonNull || get("result").asString.isBlank()) {
+                    addProperty("result", statusMessage)
+                }
+            }
+
+            val payload = JsonObject().apply {
+                add("toolResponse", JsonObject().apply {
+                    add("functionResponses", JsonArray().apply {
+                        add(JsonObject().apply {
+                            addProperty("id", callId)
+                            addProperty("name", name)
+                            add("response", normalizedResponse)
+                        })
+                    })
+                })
+            }
+            return Gson().toJson(payload)
+        }
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)

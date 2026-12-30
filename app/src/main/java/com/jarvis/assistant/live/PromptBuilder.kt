@@ -15,15 +15,21 @@ object PromptBuilder {
         personaHandoffsEnabled: Boolean = false,
         gamingModeAddendum: String? = null,
         profile: com.jarvis.assistant.persona.PersonalityProfile? = null,
-        memoryContext: String? = null
+        memoryContext: String? = null,
+        lockedVoice: com.jarvis.assistant.data.VoiceOption? = null
     ): String {
         val formatter = SimpleDateFormat("EEEE, d MMMM yyyy HH:mm", Locale.getDefault())
         val now = formatter.format(Date())
         val safeUserName = userName?.trim()?.takeIf { it.isNotEmpty() } ?: "(not set)"
         val effectiveLanguage = profile?.language?.takeIf { it.isNotBlank() && it != "auto" }
             ?: language.trim().ifEmpty { "auto" }
+        val activeVoice = lockedVoice ?: profile?.voice ?: com.jarvis.assistant.data.VoiceOption.DEFAULT
+        val displayName = profile?.displayName ?: persona.label.replaceFirstChar { it.uppercase() }
 
-        val sb = StringBuilder(
+        val sb = StringBuilder()
+        sb.append(buildVoiceLockBlock(activeVoice, displayName, profile))
+        sb.append("\n\n")
+        sb.append(
             BASE_TEMPLATE
                 .replace("{{DATE_TIME}}", now)
                 .replace("{{USER_NAME}}", safeUserName)
@@ -41,6 +47,32 @@ object PromptBuilder {
             sb.append("\n").append(gamingModeAddendum)
         }
         return sb.toString()
+    }
+
+    /** Builds the strict top-of-prompt voice, vocal gender, and Indic grammatical gender lock block. */
+    fun buildVoiceLockBlock(
+        voice: com.jarvis.assistant.data.VoiceOption,
+        displayName: String = "Jarvis",
+        profile: com.jarvis.assistant.persona.PersonalityProfile? = null
+    ): String {
+        val isFemale = voice.isFemale
+        val genderWord = if (isFemale) "FEMALE" else "MALE"
+        val pitchTone = if (profile != null) {
+            "speed ${"%.2f".format(profile.speakingSpeed)}x, pitch ${"%.2f".format(profile.pitch)}x"
+        } else {
+            "consistent natural pitch and cadence"
+        }
+        val grammarRule = if (isFemale) {
+            "Always use FEMININE first-person verbs and adjectives in Hindi, Hinglish, and Marathi (e.g., \"main kar rahi hoon\", \"bata rahi hoon\", \"karti hoon\", \"samajh gayi\", \"keli\" / feminine Marathi forms). NEVER switch to masculine forms like \"kar raha hoon\" or \"karta hoon\"."
+        } else {
+            "Always use MASCULINE first-person verbs and adjectives in Hindi, Hinglish, and Marathi (e.g., \"main kar raha hoon\", \"bata raha hoon\", \"karta hoon\", \"samajh gaya\", \"kela\" / masculine Marathi forms). NEVER switch to feminine forms like \"kar rahi hoon\" or \"karti hoon\"."
+        }
+        return """VOICE & IDENTITY LOCK (HIGHEST PRIORITY — NEVER VIOLATE)
+- Active identity: $displayName
+- Locked prebuilt voice: ${voice.voiceName} ($genderWord)
+- Vocal consistency: Keep the EXACT same $genderWord vocal timbre, tone, and pitch ($pitchTone) throughout the entire session, even after tool calls, pauses, or language switches.
+- Grammatical gender lock (Hindi / Hinglish / Marathi): $grammarRule
+- Never drift voice, gender, or accent mid-conversation."""
     }
 
     private const val BASE_TEMPLATE = """You are Jarvis, a helpful voice assistant who lives on the user’s Android phone.

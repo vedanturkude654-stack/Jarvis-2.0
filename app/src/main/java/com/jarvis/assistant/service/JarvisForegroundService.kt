@@ -62,6 +62,7 @@ class JarvisForegroundService : Service() {
                 audioResumeWatchJob?.cancel()
                 retryJob?.cancel()
                 ServiceLogBuffer.setStatus(WakeServiceStatus.STOPPED)
+                JarvisRuntimeState.setStandby("standby")
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -85,12 +86,14 @@ class JarvisForegroundService : Service() {
             PackageManager.PERMISSION_GRANTED
         ) {
             ServiceLogBuffer.setStatus(WakeServiceStatus.ERROR, "RECORD_AUDIO permission missing")
+            JarvisRuntimeState.setError("microphone permission missing")
             stopSelf()
             return START_NOT_STICKY
         }
 
         ServiceLogBuffer.setStatus(WakeServiceStatus.STARTING)
         val initialText = dynamicWakeListeningText()
+        JarvisRuntimeState.setStandby(initialText)
         val notification = buildNotification(initialText)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -108,6 +111,7 @@ class JarvisForegroundService : Service() {
                 WakeServiceStatus.ERROR,
                 "startForeground failed: ${e.javaClass.simpleName}"
             )
+            JarvisRuntimeState.setError("service failed to start")
             stopSelf()
             return START_NOT_STICKY
         }

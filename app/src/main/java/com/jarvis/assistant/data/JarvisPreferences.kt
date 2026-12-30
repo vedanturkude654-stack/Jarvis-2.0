@@ -19,9 +19,7 @@ class JarvisPreferences(context: Context) {
 
     private val securePrefs: SharedPreferences = createEncryptedPrefs(appContext)
 
-    private val _selectedVoice = MutableStateFlow(
-        VoiceOption.fromName(plainPrefs.getString(KEY_VOICE, null)) ?: VoiceOption.DEFAULT
-    )
+    private val _selectedVoice = MutableStateFlow(loadEncryptedVoice())
     val selectedVoice: StateFlow<VoiceOption> = _selectedVoice.asStateFlow()
 
     private val _wakeWordEnabled = MutableStateFlow(
@@ -183,8 +181,25 @@ class JarvisPreferences(context: Context) {
 
     fun hasVoiceprint(): Boolean = getVoiceprintJson() != null
 
+    fun getLockedVoiceName(): String = _selectedVoice.value.voiceName
+
+    private fun loadEncryptedVoice(): VoiceOption {
+        val secureRaw = runCatching { securePrefs.getString(KEY_VOICE, null) }.getOrNull()
+        VoiceOption.fromName(secureRaw)?.let { return it }
+        // One-time seamless migration from legacy plainPrefs into EncryptedSharedPreferences.
+        val legacyRaw = plainPrefs.getString(KEY_VOICE, null)
+        val migrated = VoiceOption.fromName(legacyRaw) ?: VoiceOption.DEFAULT
+        runCatching {
+            securePrefs.edit().putString(KEY_VOICE, migrated.voiceName).apply()
+            if (legacyRaw != null) plainPrefs.edit().remove(KEY_VOICE).apply()
+        }
+        return migrated
+    }
+
     fun setVoice(voice: VoiceOption) {
-        plainPrefs.edit().putString(KEY_VOICE, voice.voiceName).apply()
+        runCatching {
+            securePrefs.edit().putString(KEY_VOICE, voice.voiceName).apply()
+        }
         _selectedVoice.value = voice
     }
 

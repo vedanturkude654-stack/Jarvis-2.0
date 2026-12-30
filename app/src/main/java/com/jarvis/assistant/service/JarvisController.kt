@@ -482,6 +482,7 @@ class JarvisController private constructor(context: Context) {
                     "User completed the $pausedReason step and asked to resume. Inspect the current screen first and continue the goal."
                 }
                 scope.launch {
+                    JarvisRuntimeState.setThinking("resuming...")
                     _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "resuming...") }
                     val resumed = agentTaskRunner.runGoal(pausedGoal, resumeContext = resumeCtx)
                     if (resumed.needsUserAction) {
@@ -490,13 +491,23 @@ class JarvisController private constructor(context: Context) {
                     }
                     val reply = resumed.pausePrompt ?: resumed.summary
                     updateAssistantTranscript(reply)
+                    val liveActive = activeSession?.isActive() == true
+                    if (!liveActive) {
+                        if (resumed.ok && !resumed.needsUserAction) {
+                            JarvisRuntimeState.setDone(reply.lowercase().take(56))
+                        } else if (!resumed.ok) {
+                            JarvisRuntimeState.setError(reply)
+                        } else {
+                            JarvisRuntimeState.setStandby(reply.lowercase().take(56))
+                        }
+                    }
                     _uiState.update { cur ->
                         cur.copy(
-                            orbState = if (activeSession?.isActive() == true) cur.orbState else OrbState.STANDBY,
+                            orbState = if (liveActive) cur.orbState else OrbState.STANDBY,
                             statusText = reply.lowercase().take(56)
                         )
                     }
-                    if ((!resumed.ok || resumed.needsUserAction) && activeSession?.isActive() != true) {
+                    if ((!resumed.ok || resumed.needsUserAction) && !isLiveOrReconnecting()) {
                         failureSpeaker.speak(reply)
                     }
                 }
@@ -511,9 +522,8 @@ class JarvisController private constructor(context: Context) {
             val confirm = profile.confirmationLine()
             updateAssistantTranscript(confirm)
             _uiState.update { it.copy(statusText = "switched to ${profile.displayName.lowercase()}") }
-            if (activeSession?.isActive() == true) {
-                activeSession?.speakShortUpdate(confirm)
-            } else if (preferences.hasStoredApiKey()) {
+            // applyPersonaAtomically already calls restartWithPersona(confirmOutLoud = true) if live is active.
+            if (!isLiveOrReconnecting() && preferences.hasStoredApiKey()) {
                 voicePreviewPlayer.previewProfile(profile)
             }
             return
@@ -603,20 +613,30 @@ class JarvisController private constructor(context: Context) {
                     Regex("^(what|who|where|when|why|how|which|tell me|explain|search|find|latest|news|weather|price|score)\\b", RegexOption.IGNORE_CASE)
                         .containsMatchIn(text))
                 if (isQuestion) {
+                    JarvisRuntimeState.setThinking("researching...")
                     _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "researching...") }
                     val result = searchRepository.search(text, preferences.getLanguage())
+                    val liveActive = activeSession?.isActive() == true
+                    if (!liveActive) {
+                        if (result.isPlaceholder || result.answerText.contains("HTTP ") || result.answerText.startsWith("No internet")) {
+                            JarvisRuntimeState.setError(result.answerText)
+                        } else {
+                            JarvisRuntimeState.setDone("done")
+                        }
+                    }
                     _uiState.update { cur ->
                         cur.copy(
                             latestAnswer = result,
-                            orbState = if (activeSession?.isActive() == true) cur.orbState else OrbState.STANDBY,
+                            orbState = if (liveActive) cur.orbState else OrbState.STANDBY,
                             statusText = computeStatusText(OrbState.STANDBY, cur.hasApiKey, null)
                         )
                     }
                     updateAssistantTranscript(result.answerText)
-                    if (result.isPlaceholder || result.answerText.contains("HTTP ") || result.answerText.startsWith("No internet")) {
+                    if ((result.isPlaceholder || result.answerText.contains("HTTP ") || result.answerText.startsWith("No internet")) && !isLiveOrReconnecting()) {
                         failureSpeaker.speak(result.answerText)
                     }
                 } else {
+                    JarvisRuntimeState.setThinking("planning...")
                     _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "planning...") }
                     val goalResult = agentTaskRunner.runGoal(text)
                     if (goalResult.needsUserAction) {
@@ -628,13 +648,23 @@ class JarvisController private constructor(context: Context) {
                     }
                     val displaySummary = goalResult.pausePrompt ?: goalResult.summary
                     updateAssistantTranscript(displaySummary)
+                    val liveActive = activeSession?.isActive() == true
+                    if (!liveActive) {
+                        if (goalResult.ok && !goalResult.needsUserAction) {
+                            JarvisRuntimeState.setDone(displaySummary.lowercase().take(56))
+                        } else if (!goalResult.ok) {
+                            JarvisRuntimeState.setError(displaySummary)
+                        } else {
+                            JarvisRuntimeState.setStandby(displaySummary.lowercase().take(56))
+                        }
+                    }
                     _uiState.update { cur ->
                         cur.copy(
-                            orbState = if (activeSession?.isActive() == true) cur.orbState else OrbState.STANDBY,
+                            orbState = if (liveActive) cur.orbState else OrbState.STANDBY,
                             statusText = displaySummary.lowercase().take(56)
                         )
                     }
-                    if ((!goalResult.ok || goalResult.needsUserAction) && activeSession?.isActive() != true) {
+                    if ((!goalResult.ok || goalResult.needsUserAction) && !isLiveOrReconnecting()) {
                         failureSpeaker.speak(displaySummary)
                     }
                 }
@@ -772,15 +802,20 @@ class JarvisController private constructor(context: Context) {
         _uiState.update { it.copy(activeVisionResult = null) }
     }
 
-    /** Atomically switches active personality, orb style, colors, and voice together. */
+    /** Atomically switches active personality, orb style, colors, encrypted voice lock, and live WS session together. */
     fun applyPersonaAtomically(persona: Persona): PersonalityProfile {
         val profile = personalityStore.profileFor(persona)
         preferences.setActivePersona(persona)
+        preferences.setVoice(profile.voice)
         applyOrbAndVoiceFor(profile)
         // Hot-reload offline wake word grammar immediately without restarting the app.
         wakeWordEngine.reloadForActivePersona()
         personaSfxEngine.playForPersona(persona, muted = preferences.sfxMuted.value)
-        if (activeSession?.isActive() != true) {
+        // If a Live WebSocket session is active, cleanly close and restart it with the new locked voiceName.
+        val live = activeSession
+        if (live != null && live.isActive()) {
+            live.restartWithPersona(persona, confirmOutLoud = true)
+        } else {
             JarvisForegroundService.updateStatus(
                 appContext,
                 "listening for ${WakePhrases.primaryPhraseFor(persona)}",
@@ -957,7 +992,10 @@ class JarvisController private constructor(context: Context) {
                         }
                         JarvisForegroundService.updateStatus(appContext, next.statusLabel, showStop = true)
                     },
-                    onAudioLevel = { level -> _uiState.update { it.copy(audioLevel = level) } },
+                    onAudioLevel = { level ->
+                        JarvisRuntimeState.setAudioLevel(level)
+                        _uiState.update { it.copy(audioLevel = level) }
+                    },
                     onPersonaChanged = { persona -> applyPersonaAtomically(persona) },
                     onUserTranscript = { text -> updateUserTranscript(text) },
                     onAssistantTranscript = { text -> updateAssistantTranscript(text) },
@@ -966,6 +1004,9 @@ class JarvisController private constructor(context: Context) {
                         activeSession = null
                         cameraStreamer.stop()
                         ServiceLogBuffer.log("session", "ended; resuming wake listener")
+                        if (JarvisRuntimeState.state.value.phase != AssistantPhase.ERROR) {
+                            JarvisRuntimeState.setStandby("standby")
+                        }
                         _uiState.update { cur ->
                             cur.copy(
                                 orbState = OrbState.STANDBY,
@@ -1216,10 +1257,19 @@ class JarvisController private constructor(context: Context) {
         return pm.isIgnoringBatteryOptimizations(appContext.packageName)
     }
 
+    private fun isLiveOrReconnecting(): Boolean =
+        activeSession?.isActive() == true || activeSession?.isReconnecting() == true
+
     fun showTransientError(message: String, speak: Boolean = true) {
         errorClearJob?.cancel()
         val safeMsg = com.jarvis.assistant.security.SensitiveTextRedactor.redact(message.trim())
         val statusPreview = safeMsg.lowercase().take(56)
+        val isStopNotice = safeMsg.equals("Stopped.", ignoreCase = true)
+        if (isStopNotice) {
+            JarvisRuntimeState.setStandby("standby")
+        } else if (safeMsg.isNotBlank()) {
+            JarvisRuntimeState.setError(safeMsg)
+        }
         _uiState.update { cur ->
             cur.copy(
                 transientError = statusPreview,
@@ -1230,17 +1280,24 @@ class JarvisController private constructor(context: Context) {
         if (speak && safeMsg.isNotBlank()) {
             val session = activeSession
             if (session != null && session.isActive()) {
-                session.speakShortUpdate(safeMsg)
-            } else {
+                // Never fall back to mismatched Android TTS while a Live session is active or reconnecting.
+                if (!session.isReconnecting()) {
+                    session.speakShortUpdate(safeMsg)
+                }
+            } else if (!isLiveOrReconnecting()) {
                 failureSpeaker.speak(safeMsg)
             }
         }
         errorClearJob = scope.launch {
             delay(ERROR_DISPLAY_MS)
             _uiState.update { cur ->
+                val nextStatus = computeStatusText(cur.orbState, cur.hasApiKey, null)
+                if (JarvisRuntimeState.state.value.phase == AssistantPhase.ERROR) {
+                    JarvisRuntimeState.fromOrbState(cur.orbState, nextStatus)
+                }
                 cur.copy(
                     transientError = null,
-                    statusText = computeStatusText(cur.orbState, cur.hasApiKey, null)
+                    statusText = nextStatus
                 )
             }
         }

@@ -72,11 +72,12 @@ object GeminiApiDiagnostics {
 
     /**
      * Active Gemini Live WebSocket models (Dec 2026):
-     * - gemini-3.8-live is current stable; gemini-3.1-flash-live-preview stays active until March 2027.
+     * - models/gemini-3.1-flash-live-preview is the locked primary Live voice model.
+     * - models/gemini-3.8-live kept as secondary fallback.
      */
     val LIVE_MODELS: List<String> = listOf(
-        "models/gemini-3.8-live",
-        "models/gemini-3.1-flash-live-preview"
+        "models/gemini-3.1-flash-live-preview",
+        "models/gemini-3.8-live"
     )
 
     fun buildRestClient(): OkHttpClient = OkHttpClient.Builder()

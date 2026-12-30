@@ -44,8 +44,11 @@ class LiveVoiceSession(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val liveClient = GeminiLiveClient()
     private val active = AtomicBoolean(false)
+    private val reconnecting = AtomicBoolean(false)
     private val reconnectCount = AtomicInteger(0)
     @Volatile private var setupReady = false
+    @Volatile private var lockedVoice: VoiceOption = preferences.selectedVoice.value
+    @Volatile private var lockedPersona: Persona = preferences.activePersona.value
     @Volatile private var pendingVoiceSwitch: VoiceOption? = null
     @Volatile private var pendingConfirmLine: String? = null
     @Volatile private var pendingInitialUserText: String? = null
@@ -60,7 +63,10 @@ class LiveVoiceSession(
 
     private val pcmPlayer = PcmPlayer(
         onAudioLevel = { lvl ->
-            if (active.get() && currentState == OrbState.SPEAKING) onAudioLevel(lvl)
+            if (active.get() && currentState == OrbState.SPEAKING) {
+                com.jarvis.assistant.service.JarvisRuntimeState.setAudioLevel(lvl)
+                onAudioLevel(lvl)
+            }
         },
         onQueueDrained = {
             if (active.get() && pendingVoiceSwitch != null) {
@@ -87,12 +93,14 @@ class LiveVoiceSession(
                     }
                 }
                 if (currentState == OrbState.LISTENING || currentState == OrbState.HEARING_YOU) {
+                    com.jarvis.assistant.service.JarvisRuntimeState.setAudioLevel(level)
                     onAudioLevel(level)
                 }
             }
         },
         onError = { err ->
             if (active.get()) {
+                com.jarvis.assistant.service.JarvisRuntimeState.setError(err)
                 onTransientError(err)
                 stop(playChime = false)
             }
@@ -102,6 +110,7 @@ class LiveVoiceSession(
     fun start(initialConfirmLine: String? = null, initialUserText: String? = null): Boolean {
         val apiKey = preferences.getApiKey()
         if (apiKey.isNullOrBlank()) {
+            com.jarvis.assistant.service.JarvisRuntimeState.setError("add your api key in settings")
             onTransientError("add your api key in settings")
             return false
         }
@@ -109,6 +118,7 @@ class LiveVoiceSession(
 
         stopRequested = false
         setupReady = false
+        reconnecting.set(false)
         pendingVoiceSwitch = null
         pendingConfirmLine = initialConfirmLine
         pendingInitialUserText = initialUserText?.trim()?.takeIf { it.isNotEmpty() }
@@ -124,6 +134,10 @@ class LiveVoiceSession(
         ChimePlayer.playWakeChime()
         val persona = preferences.activePersona.value
         val profile = personalityStore.profileFor(persona)
+        // Lock the voice for the entire session (personality voice or encrypted user preference).
+        lockedPersona = persona
+        lockedVoice = if (persona == Persona.JARVIS) preferences.selectedVoice.value else profile.voice
+        preferences.setVoice(lockedVoice)
         pcmPlayer.setVoiceParams(profile.speakingSpeed, profile.pitch)
         pcmPlayer.start()
         transition(OrbState.LISTENING)
@@ -133,7 +147,7 @@ class LiveVoiceSession(
             return false
         }
 
-        openSocket(apiKey, profile.voice, persona)
+        openSocket(apiKey, lockedVoice, lockedPersona)
         startSilenceWatchdog()
         return true
     }
@@ -166,10 +180,32 @@ class LiveVoiceSession(
         liveClient.sendClientText("Speak ONLY this short progress update naturally in 1 sentence (no extra words): $clean")
     }
 
+    /**
+     * Cleanly closes and restarts the Live WebSocket session with the target personality's locked
+     * voiceName instead of mutating the prompt mid-session (prevents voice/gender drift).
+     */
+    fun restartWithPersona(persona: Persona, confirmOutLoud: Boolean = true) {
+        if (!active.get() || stopRequested) return
+        val profile = personalityStore.profileFor(persona)
+        lockedPersona = persona
+        lockedVoice = profile.voice
+        preferences.setVoice(profile.voice)
+        pcmPlayer.interrupt()
+        pcmPlayer.setVoiceParams(profile.speakingSpeed, profile.pitch)
+        pendingVoiceSwitch = profile.voice
+        pendingConfirmLine = if (confirmOutLoud) profile.confirmationLine() else null
+        com.jarvis.assistant.service.ServiceLogBuffer.log(
+            "persona",
+            "restarting live WS session -> ${profile.displayName} (voice=${profile.voice.voiceName})"
+        )
+        triggerQuietVoiceReconnect()
+    }
+
     fun stop(playChime: Boolean = false) {
         if (!active.compareAndSet(true, false)) return
         stopRequested = true
         setupReady = false
+        reconnecting.set(false)
         pendingVoiceSwitch = null
         pendingConfirmLine = null
         pendingInitialUserText = null
@@ -183,14 +219,22 @@ class LiveVoiceSession(
         pcmPlayer.stop()
         audioRouter.releaseVoiceSession()
         if (playChime) ChimePlayer.playCloseChime()
+        if (com.jarvis.assistant.service.JarvisRuntimeState.state.value.phase !=
+            com.jarvis.assistant.service.AssistantPhase.ERROR
+        ) {
+            com.jarvis.assistant.service.JarvisRuntimeState.setStandby("standby")
+        }
         onAudioLevel(0f)
         onSessionEnded()
     }
 
     fun isActive(): Boolean = active.get()
+    fun isReconnecting(): Boolean = reconnecting.get()
 
     private fun openSocket(apiKey: String, voice: VoiceOption, persona: Persona) {
         val profile = personalityStore.profileFor(persona)
+        lockedPersona = persona
+        lockedVoice = voice
         val instruction = PromptBuilder.build(
             userName = preferences.getUserName(),
             language = preferences.getLanguage(),
@@ -198,7 +242,8 @@ class LiveVoiceSession(
             personaHandoffsEnabled = preferences.personaHandoffsEnabled.value,
             gamingModeAddendum = gamingModeManager.promptAddendum(),
             profile = profile,
-            memoryContext = memoryStore.buildPromptContext()
+            memoryContext = memoryStore.buildPromptContext(),
+            lockedVoice = voice
         )
         liveClient.connect(
             apiKey = apiKey,
@@ -210,6 +255,8 @@ class LiveVoiceSession(
                 override fun onSetupComplete() {
                     if (!active.get()) return
                     setupReady = true
+                    reconnecting.set(false)
+                    reconnectCount.set(0)
                     lastActivityMs = System.currentTimeMillis()
                     if (currentState != OrbState.SPEAKING) transition(OrbState.LISTENING)
                     val initialText = pendingInitialUserText
@@ -229,6 +276,7 @@ class LiveVoiceSession(
                     if (!active.get()) return
                     lastActivityMs = System.currentTimeMillis()
                     if (currentState != OrbState.SPEAKING) transition(OrbState.SPEAKING)
+                    pcmPlayer.ensureActive()
                     pcmPlayer.enqueue(pcm24k)
                 }
 
@@ -262,15 +310,13 @@ class LiveVoiceSession(
                                 )
                             } else {
                                 val nextProfile = personalityStore.profileFor(next)
-                                pcmPlayer.setVoiceParams(nextProfile.speakingSpeed, nextProfile.pitch)
-                                onPersonaChanged(next)
-                                pendingVoiceSwitch = nextProfile.voice
-                                pendingConfirmLine = nextProfile.confirmationLine()
                                 com.jarvis.assistant.service.ServiceLogBuffer.log(
                                     "persona",
                                     "verified voice switch -> ${nextProfile.displayName} (${nextProfile.voice.voiceName})"
                                 )
-                                triggerQuietVoiceReconnect()
+                                // onPersonaChanged routes through applyPersonaAtomically -> restartWithPersona()
+                                // so the WebSocket cleanly restarts exactly once with the locked voiceName.
+                                onPersonaChanged(next)
                             }
                         }
                     }
@@ -319,12 +365,24 @@ class LiveVoiceSession(
                     scope.launch {
                         val outcome = toolDispatcher.execute(name, args)
                         lastActivityMs = System.currentTimeMillis()
+                        // Re-assert transient focus & keep AudioTrack active so spoken confirmation plays
+                        // immediately even when the tool launched another app (YouTube, Chrome, Settings).
+                        audioRouter.reassertVoiceFocus()
+                        pcmPlayer.ensureActive()
                         if (outcome.switchVoiceTo != null) {
+                            lockedVoice = outcome.switchVoiceTo
+                            preferences.setVoice(outcome.switchVoiceTo)
                             pendingVoiceSwitch = outcome.switchVoiceTo
                             scheduleVoiceSwitchFallback()
                         }
                         if (active.get()) {
-                            liveClient.sendToolResponse(callId, name, outcome.response)
+                            val sent = liveClient.sendToolResponse(callId, name, outcome.response)
+                            if (!sent && !stopRequested) {
+                                com.jarvis.assistant.service.ServiceLogBuffer.log("tool_ws", "sendToolResponse returned false; reconnecting")
+                                attemptQuietReconnect()
+                            } else {
+                                lastActivityMs = System.currentTimeMillis()
+                            }
                         }
                         if (outcome.shouldCloseSession) {
                             delay(250)
@@ -347,7 +405,10 @@ class LiveVoiceSession(
                     if (code != 1000 && reconnectCount.get() < MAX_RECONNECTS) {
                         attemptQuietReconnect()
                     } else {
-                        if (code != 1000) onTransientError("closed ($code)")
+                        if (code != 1000) {
+                            com.jarvis.assistant.service.JarvisRuntimeState.setError("closed ($code)")
+                            onTransientError("closed ($code)")
+                        }
                         stop(playChime = false)
                     }
                 }
@@ -362,6 +423,7 @@ class LiveVoiceSession(
                     if (!isPermanent && reconnectCount.get() < MAX_RECONNECTS) {
                         attemptQuietReconnect()
                     } else {
+                        com.jarvis.assistant.service.JarvisRuntimeState.setError(message)
                         onTransientError(message)
                         stop(playChime = false)
                     }
@@ -377,6 +439,7 @@ class LiveVoiceSession(
                 delay(500)
                 val idleMs = System.currentTimeMillis() - lastActivityMs
                 if (!pcmPlayer.hasPendingAudio() &&
+                    !reconnecting.get() &&
                     currentState != OrbState.THINKING &&
                     idleMs >= SILENCE_TIMEOUT_MS
                 ) {
@@ -391,16 +454,25 @@ class LiveVoiceSession(
         if (!active.get() || stopRequested) return
         val attempt = reconnectCount.incrementAndGet()
         if (attempt > MAX_RECONNECTS) {
+            reconnecting.set(false)
+            com.jarvis.assistant.service.JarvisRuntimeState.setError("connection dropped")
             onTransientError("connection dropped")
             stop(playChime = false)
             return
         }
+        reconnecting.set(true)
         setupReady = false
         val apiKey = preferences.getApiKey() ?: run { stop(playChime = false); return }
+        val voiceToLock = lockedVoice
+        val personaToLock = lockedPersona
         scope.launch {
             delay(350L * attempt)
             if (active.get() && !stopRequested) {
-                openSocket(apiKey, preferences.selectedVoice.value, preferences.activePersona.value)
+                com.jarvis.assistant.service.ServiceLogBuffer.log(
+                    "live",
+                    "quiet reconnect attempt=$attempt lockedVoice=${voiceToLock.voiceName} persona=${personaToLock.id}"
+                )
+                openSocket(apiKey, voiceToLock, personaToLock)
             }
         }
     }
@@ -417,20 +489,24 @@ class LiveVoiceSession(
         val nextVoice = pendingVoiceSwitch ?: return
         pendingVoiceSwitch = null
         voiceSwitchJob?.cancel()
+        reconnecting.set(true)
         setupReady = false
+        lockedVoice = nextVoice
+        val personaToUse = lockedPersona
         val apiKey = preferences.getApiKey() ?: return
         scope.launch {
             liveClient.close()
             delay(180)
             if (active.get() && !stopRequested) {
                 lastActivityMs = System.currentTimeMillis()
-                openSocket(apiKey, nextVoice, preferences.activePersona.value)
+                openSocket(apiKey, nextVoice, personaToUse)
             }
         }
     }
 
     private fun transition(next: OrbState) {
         currentState = next
+        com.jarvis.assistant.service.JarvisRuntimeState.fromOrbState(next)
         onStateChange(next)
     }
 
