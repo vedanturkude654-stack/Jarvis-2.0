@@ -1,8 +1,9 @@
 package com.jarvis.assistant.ui.home
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -30,7 +31,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,9 +84,20 @@ fun ScopedProgressDock(
                 ScopedStage.BLOCKED, ScopedStage.FAILED -> Color(0xFFF87171)
                 ScopedStage.CANCELLED -> Color(0xFF94A3B8)
             }
+            val stageTitle = when (ev.stage) {
+                ScopedStage.LOCKED_DOMAIN -> "DOMAIN LOCKED"
+                ScopedStage.FETCHING -> "FETCHING"
+                ScopedStage.PARSING -> "PARSING"
+                ScopedStage.DOWNLOADING -> "DOWNLOADING"
+                ScopedStage.VERIFYING -> "VERIFYING"
+                ScopedStage.READY_FOR_CONFIRM -> if (ev.pendingConfirm != null) "READY TO CONFIRM" else "VERIFIED"
+                ScopedStage.BLOCKED -> ev.blocker.code
+                ScopedStage.FAILED -> "FAILED"
+                ScopedStage.CANCELLED -> "CANCELLED"
+            }
             val pctFraction by animateFloatAsState(
                 targetValue = ((ev.progressPercent ?: 0).coerceIn(0, 100)) / 100f,
-                animationSpec = tween(durationMillis = 260),
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                 label = "scoped_progress_fill"
             )
 
@@ -96,18 +110,18 @@ fun ScopedProgressDock(
                     modifier = Modifier
                         .matchParentSize()
                         .crystalGlassCard(cornerRadius = 20.dp, blurDp = glassBlur, topHighlightAlpha = 0.28f)
-                        .border(0.75.dp, accent.copy(alpha = 0.38f), RoundedCornerShape(20.dp))
+                        .border(0.75.dp, accent.copy(alpha = 0.42f), RoundedCornerShape(20.dp))
                 )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -115,17 +129,17 @@ fun ScopedProgressDock(
                                 .clip(CircleShape)
                                 .background(accent)
                         )
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = ev.stage.name,
+                                    text = stageTitle,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.Medium,
-                                    fontSize = 10.sp,
-                                    letterSpacing = 0.6.sp,
+                                    fontSize = 9.5.sp,
+                                    letterSpacing = 0.7.sp,
                                     color = accent,
                                     maxLines = 1
                                 )
@@ -143,6 +157,7 @@ fun ScopedProgressDock(
                                 fontFamily = FontFamily.SansSerif,
                                 fontWeight = FontWeight.Light,
                                 fontSize = 12.sp,
+                                lineHeight = 16.sp,
                                 color = palette.foreground,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
@@ -159,6 +174,23 @@ fun ScopedProgressDock(
                         }
                     }
 
+                    // Show grounded summary snippet inline for research/media lookups when ready.
+                    if (ev.stage == ScopedStage.READY_FOR_CONFIRM &&
+                        ev.pendingConfirm == null &&
+                        !ev.resultSummary.isNullOrBlank()
+                    ) {
+                        Text(
+                            text = ev.resultSummary,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Light,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            color = palette.foreground.copy(alpha = 0.85f),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
                     if (ev.stage.isActive && ev.progressPercent != null) {
                         Box(
                             modifier = Modifier
@@ -171,6 +203,7 @@ fun ScopedProgressDock(
                                 modifier = Modifier
                                     .fillMaxWidth(pctFraction.coerceAtLeast(0.05f))
                                     .height(2.5.dp)
+                                    .clip(RoundedCornerShape(2.dp))
                                     .background(accent)
                             )
                         }
@@ -194,7 +227,7 @@ fun ScopedProgressDock(
                         } else {
                             if (ev.stage == ScopedStage.READY_FOR_CONFIRM && ev.pendingConfirm != null) {
                                 ScopedActionPill(
-                                    label = if (ev.pendingConfirm.isInstallablePackage) "Confirm Install" else "Confirm Open",
+                                    label = if (ev.pendingConfirm.isInstallablePackage) "Review & Install" else "Review & Open",
                                     accent = Color(0xFF34D399),
                                     testTag = "scoped_confirm_btn",
                                     onClick = {
@@ -204,7 +237,7 @@ fun ScopedProgressDock(
                                 )
                             } else if (ev.stage == ScopedStage.READY_FOR_CONFIRM && !ev.deepLinkUrl.isNullOrBlank()) {
                                 ScopedActionPill(
-                                    label = "Open on ${ev.host.take(18)}",
+                                    label = "Open on ${ev.host.take(16)}",
                                     accent = Color(0xFF34D399),
                                     testTag = "scoped_open_link_btn",
                                     onClick = {
@@ -285,7 +318,11 @@ private fun VerifiedDownloadConfirmDialog(
     onConfirm: () -> Unit
 ) {
     val palette = LocalJarvisPalette.current
+    val haptics = LocalJarvisHaptics.current
+    val clipboard = LocalClipboardManager.current
     val glassBlur = LocalCrystalGlass.current.clarityBlurDp.dp
+    var copiedHash by remember(artifact.sha256Hex) { mutableStateOf(false) }
+
     Dialog(onDismissRequest = onCancel) {
         Box(
             modifier = Modifier
@@ -295,8 +332,8 @@ private fun VerifiedDownloadConfirmDialog(
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .crystalGlassCard(cornerRadius = 24.dp, blurDp = glassBlur, topHighlightAlpha = 0.34f)
-                    .background(Color(0xD905060A), RoundedCornerShape(24.dp))
+                    .background(Color(0xE005060A), RoundedCornerShape(24.dp))
+                    .crystalGlassCard(cornerRadius = 24.dp, blurDp = glassBlur, topHighlightAlpha = 0.36f)
                     .border(0.75.dp, Color(0xFF34D399).copy(alpha = 0.45f), RoundedCornerShape(24.dp))
             )
             Column(
@@ -315,10 +352,28 @@ private fun VerifiedDownloadConfirmDialog(
                 ConfirmDetailRow(label = "FILE", value = artifact.fileName)
                 ConfirmDetailRow(label = "HOST", value = artifact.host)
                 ConfirmDetailRow(label = "SIZE", value = ScopedAgentEngine.formatBytes(artifact.sizeBytes))
-                ConfirmDetailRow(label = "SHA-256", value = artifact.sha256Hex, mono = true)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        ConfirmDetailRow(label = "SHA-256", value = artifact.sha256Hex, mono = true)
+                    }
+                    ScopedActionPill(
+                        label = if (copiedHash) "Copied" else "Copy",
+                        accent = if (copiedHash) Color(0xFF34D399) else Color(0xFF38BDF8),
+                        testTag = "copy_sha256_btn",
+                        onClick = {
+                            clipboard.setText(AnnotatedString(artifact.sha256Hex))
+                            haptics.success()
+                            copiedHash = true
+                        }
+                    )
+                }
                 Text(
                     text = if (artifact.isInstallablePackage) {
-                        "Auto-install is blocked. Tapping Confirm Install hands this file to Android's system package installer."
+                        "Auto-install is blocked. Tapping Confirm Install hands this verified file to Android's system package installer."
                     } else {
                         "Verified via MediaStore. Tapping Confirm Open launches your default viewer."
                     },

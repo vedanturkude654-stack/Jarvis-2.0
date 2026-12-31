@@ -285,17 +285,25 @@ fun HomeScreen(
                             .size(36.dp)
                             .testTag("mute_sfx_button")
                             .semantics { contentDescription = if (uiState.sfxMuted) "Unmute SFX" else "Mute SFX" }
-                            .crystalGlassCard(
-                                shape = CircleShape,
-                                emphasized = uiState.sfxMuted,
-                                tintColor = if (uiState.sfxMuted) Color(0xFFF87171) else Color.Unspecified
-                            )
                             .jellyPress {
                                 haptics.toggle(!uiState.sfxMuted)
                                 onToggleSfxMute(!uiState.sfxMuted)
                             },
                         contentAlignment = Alignment.Center
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .crystalGlassCard(
+                                    cornerRadius = 999.dp,
+                                    blurDp = uiState.glassClarityBlurDp.dp,
+                                    topHighlightAlpha = if (uiState.sfxMuted) 0.40f else 0.22f
+                                )
+                                .then(
+                                    if (uiState.sfxMuted) Modifier.border(0.75.dp, Color(0xFFF87171).copy(alpha = 0.65f), CircleShape)
+                                    else Modifier
+                                )
+                        )
                         SpeakerIcon(
                             muted = uiState.sfxMuted,
                             color = if (uiState.sfxMuted) Color(0xFFF87171) else Color.White.copy(alpha = 0.86f),
@@ -309,13 +317,20 @@ fun HomeScreen(
                             .size(36.dp)
                             .testTag("settings_link")
                             .semantics { contentDescription = settingsCd }
-                            .crystalGlassCard(shape = CircleShape)
                             .jellyPress {
                                 haptics.tap()
                                 onOpenSettings()
                             },
                         contentAlignment = Alignment.Center
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .crystalGlassCard(
+                                    cornerRadius = 999.dp,
+                                    blurDp = uiState.glassClarityBlurDp.dp
+                                )
+                        )
                         GearIcon(
                             color = Color.White.copy(alpha = 0.88f),
                             modifier = Modifier.size(16.dp)
@@ -324,7 +339,7 @@ fun HomeScreen(
                 }
             }
 
-            // 2. Centered Fibonacci dot sphere + 3 faint concentric rings + tracked `S T A N D B Y` label below.
+            // 2. Centered Fibonacci dot sphere + 3 faint concentric rings + live runtime status label below.
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
@@ -373,6 +388,12 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(14.dp))
 
                     val isAlert = uiState.transientError != null || !uiState.hasApiKey
+                    val liveLabel = if (isAlert) {
+                        uiState.statusText
+                    } else {
+                        uiState.statusText.takeIf { it.isNotBlank() }?.lowercase()
+                            ?: uiState.orbState.statusLabel.lowercase()
+                    }
                     Box(
                         modifier = Modifier
                             .testTag("status_line")
@@ -399,12 +420,12 @@ fun HomeScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (isAlert) uiState.statusText else uiState.orbState.statusLabel.lowercase(),
+                            text = liveLabel,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Normal,
                             fontSize = if (isAlert) 10.5.sp else 11.sp,
-                            letterSpacing = if (isAlert) 0.8.sp else 2.8.sp,
-                            color = if (isAlert) Color.White else Color.White.copy(alpha = 0.72f),
+                            letterSpacing = if (isAlert) 0.8.sp else 2.2.sp,
+                            color = if (isAlert) Color.White else Color.White.copy(alpha = 0.78f),
                             textAlign = TextAlign.Center,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -420,42 +441,55 @@ fun HomeScreen(
                         enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)),
                         exit = fadeOut()
                     ) {
-                        Column(
+                        Box(
                             modifier = Modifier
                                 .padding(top = 12.dp)
                                 .fillMaxWidth()
                                 .widthIn(max = 440.dp)
                                 .testTag("transcript_glass_box")
-                                .crystalGlassCard(shape = RoundedCornerShape(20.dp), emphasized = true)
-                                .padding(horizontal = 16.dp, vertical = 11.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            uiState.lastUserTranscript?.let { line ->
-                                Text(
-                                    text = "“$line”",
-                                    fontFamily = FontFamily.SansSerif,
-                                    fontWeight = FontWeight.Light,
-                                    fontSize = 12.sp,
-                                    lineHeight = 16.sp,
-                                    color = Color.White.copy(alpha = 0.65f),
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            uiState.lastAssistantTranscript?.let { reply ->
-                                Text(
-                                    text = reply,
-                                    fontFamily = FontFamily.SansSerif,
-                                    fontWeight = FontWeight.Normal,
-                                    fontSize = 13.sp,
-                                    lineHeight = 18.sp,
-                                    color = Color.White,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 3,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .crystalGlassCard(
+                                        cornerRadius = 20.dp,
+                                        blurDp = uiState.glassClarityBlurDp.dp,
+                                        topHighlightAlpha = 0.30f
+                                    )
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                uiState.lastUserTranscript?.let { line ->
+                                    Text(
+                                        text = "“$line”",
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontWeight = FontWeight.Light,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp,
+                                        color = Color.White.copy(alpha = 0.65f),
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                uiState.lastAssistantTranscript?.let { reply ->
+                                    Text(
+                                        text = reply,
+                                        fontFamily = FontFamily.SansSerif,
+                                        fontWeight = FontWeight.Normal,
+                                        fontSize = 13.sp,
+                                        lineHeight = 18.sp,
+                                        color = Color.White,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -497,63 +531,7 @@ fun HomeScreen(
                     )
                 }
 
-                if (!uiState.debugVisible && uiState.latestAnswer == null) {
-                    AnimatedVisibility(
-                        visible = uiState.activeVisionResult != null,
-                        enter = fadeIn() + slideInVertically { it / 2 },
-                        exit = fadeOut() + slideOutVertically { it / 2 }
-                    ) {
-                        uiState.activeVisionResult?.let { vr ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 190.dp)
-                                    .testTag("vision_result_card")
-                                    .crystalGlassCard(shape = RoundedCornerShape(20.dp), emphasized = true)
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = if (vr.isProtectedOrUnreadable) "vision · protected" else "vision",
-                                        style = JarvisStatusStyle,
-                                        color = Color.White
-                                    )
-                                    Text(
-                                        text = "close",
-                                        style = JarvisStatusStyle,
-                                        color = Color.White.copy(alpha = 0.72f),
-                                        modifier = Modifier
-                                            .jellyPress {
-                                                haptics.tap()
-                                                onDismissVisionResult()
-                                            }
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(max = 130.dp)
-                                        .verticalScroll(rememberScrollState())
-                                ) {
-                                    Text(
-                                        text = vr.answerText,
-                                        fontFamily = FontFamily.SansSerif,
-                                        fontWeight = FontWeight.Light,
-                                        fontSize = 13.sp,
-                                        lineHeight = 18.sp,
-                                        color = Color.White
-                                    )
-                                }
-                            }
-                        }
-                    }
-
+                if (!uiState.debugVisible) {
                     ScopedProgressDock(
                         event = scopedProgress,
                         onCancel = onCancelScopedTask,
@@ -561,6 +539,77 @@ fun HomeScreen(
                         onOpenVerifiedLink = onTapAnswerSource,
                         onDismiss = onDismissScopedProgress
                     )
+                }
+
+                if (!uiState.debugVisible && uiState.latestAnswer == null) {
+                    AnimatedVisibility(
+                        visible = uiState.activeVisionResult != null,
+                        enter = fadeIn() + slideInVertically { it / 2 },
+                        exit = fadeOut() + slideOutVertically { it / 2 }
+                    ) {
+                        uiState.activeVisionResult?.let { vr ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 190.dp)
+                                    .testTag("vision_result_card")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .crystalGlassCard(
+                                            cornerRadius = 20.dp,
+                                            blurDp = uiState.glassClarityBlurDp.dp,
+                                            topHighlightAlpha = 0.30f
+                                        )
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (vr.isProtectedOrUnreadable) "vision · protected" else "vision",
+                                            style = JarvisStatusStyle,
+                                            color = Color.White
+                                        )
+                                        Text(
+                                            text = "close",
+                                            style = JarvisStatusStyle,
+                                            color = Color.White.copy(alpha = 0.72f),
+                                            modifier = Modifier
+                                                .jellyPress {
+                                                    haptics.tap()
+                                                    onDismissVisionResult()
+                                                }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = 130.dp)
+                                            .verticalScroll(rememberScrollState())
+                                    ) {
+                                        Text(
+                                            text = vr.answerText,
+                                            fontFamily = FontFamily.SansSerif,
+                                            fontWeight = FontWeight.Light,
+                                            fontSize = 13.sp,
+                                            lineHeight = 18.sp,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     AnimatedVisibility(
                         visible = uiState.taskProgress != null,
@@ -912,7 +961,8 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .matchParentSize()
-                            .crystalGlassCard(cornerRadius = 24.dp, blurDp = sheetBlur, topHighlightAlpha = 0.28f)
+                            .background(Color(0xA605060A), RoundedCornerShape(24.dp))
+                            .crystalGlassCard(cornerRadius = 24.dp, blurDp = sheetBlur, topHighlightAlpha = 0.30f)
                     )
                     Column(
                         modifier = Modifier
@@ -938,7 +988,7 @@ fun HomeScreen(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 10.sp,
                                 letterSpacing = 1.8.sp,
-                                color = Color.White.copy(alpha = 0.65f)
+                                color = Color.White.copy(alpha = 0.72f)
                             )
                             Text(
                                 text = "close",
@@ -952,7 +1002,17 @@ fun HomeScreen(
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
-                        if (recentTurns.isEmpty() && uiState.lastUserTranscript.isNullOrBlank()) {
+                        val displayTurns = remember(recentTurns, uiState.lastUserTranscript, uiState.lastAssistantTranscript) {
+                            if (recentTurns.isNotEmpty()) {
+                                recentTurns.takeLast(12).reversed().map { it.role to it.text }
+                            } else {
+                                buildList {
+                                    uiState.lastAssistantTranscript?.takeIf { it.isNotBlank() }?.let { add("assistant" to it) }
+                                    uiState.lastUserTranscript?.takeIf { it.isNotBlank() }?.let { add("user" to it) }
+                                }
+                            }
+                        }
+                        if (displayTurns.isEmpty()) {
                             Text(
                                 text = "No recent commands yet. Tap the mic or type a command below.",
                                 fontFamily = FontFamily.SansSerif,
@@ -968,7 +1028,7 @@ fun HomeScreen(
                                     .verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                recentTurns.takeLast(12).reversed().forEach { turn ->
+                                displayTurns.forEach { (role, text) ->
                                     Box(modifier = Modifier.fillMaxWidth()) {
                                         Box(
                                             modifier = Modifier
@@ -982,14 +1042,14 @@ fun HomeScreen(
                                             verticalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
                                             Text(
-                                                text = turn.role.uppercase(),
+                                                text = role.uppercase(),
                                                 fontFamily = FontFamily.Monospace,
                                                 fontSize = 9.sp,
                                                 letterSpacing = 1.3.sp,
-                                                color = if (turn.role.equals("user", true)) Color.White.copy(0.55f) else aura.badgeAccent
+                                                color = if (role.equals("user", true)) Color.White.copy(0.58f) else aura.badgeAccent
                                             )
                                             Text(
-                                                text = turn.text,
+                                                text = text,
                                                 fontFamily = FontFamily.SansSerif,
                                                 fontWeight = FontWeight.Light,
                                                 fontSize = 13.sp,

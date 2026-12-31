@@ -242,7 +242,8 @@ class ScopedAgentEngine(
                 emit(lockedRequest.taskId, ScopedStage.FETCHING, normalizedHost, 12, "Checking $normalizedHost for official download link")
                 val fetched = fetchTextStrict(initialUrl, lockedRequest, handle, requireHttps = true)
                 if (fetched.blocker != ScopedBlocker.NONE) {
-                    emit(lockedRequest.taskId, ScopedStage.BLOCKED, normalizedHost, null, fetched.errorMessage, fetched.blocker)
+                    val stage = if (fetched.blocker == ScopedBlocker.CANCELLED) ScopedStage.CANCELLED else ScopedStage.BLOCKED
+                    emit(lockedRequest.taskId, stage, normalizedHost, null, fetched.errorMessage, fetched.blocker)
                     return@withContext blockedResult(lockedRequest, normalizedHost, fetched.blocker, fetched.errorMessage)
                 }
                 emit(lockedRequest.taskId, ScopedStage.PARSING, normalizedHost, 20, "Finding download file on $normalizedHost")
@@ -260,12 +261,13 @@ class ScopedAgentEngine(
             emit(lockedRequest.taskId, ScopedStage.VERIFYING, normalizedHost, 25, "Checking redirects stay inside $normalizedHost")
             val (verifiedFinalUrl, redirectBlocker, resolvedMime) = resolveDownloadRedirectsStrict(downloadUrl, lockedRequest, handle)
             if (verifiedFinalUrl == null || redirectBlocker != ScopedBlocker.NONE) {
-                val msg = if (redirectBlocker == ScopedBlocker.BLOCKED_DOMAIN) {
-                    "Blocked off-domain redirect outside $normalizedHost."
-                } else {
-                    "Could not verify download URL on $normalizedHost."
+                val stage = if (redirectBlocker == ScopedBlocker.CANCELLED) ScopedStage.CANCELLED else ScopedStage.BLOCKED
+                val msg = when (redirectBlocker) {
+                    ScopedBlocker.CANCELLED -> "Cancelled."
+                    ScopedBlocker.BLOCKED_DOMAIN -> "Blocked off-domain redirect outside $normalizedHost."
+                    else -> "Could not verify download URL on $normalizedHost."
                 }
-                emit(lockedRequest.taskId, ScopedStage.BLOCKED, normalizedHost, null, msg, redirectBlocker)
+                emit(lockedRequest.taskId, stage, normalizedHost, null, msg, redirectBlocker)
                 return@withContext blockedResult(lockedRequest, normalizedHost, redirectBlocker, msg)
             }
 
@@ -288,7 +290,11 @@ class ScopedAgentEngine(
             }
 
             ensureNotCancelled(handle)
-            val downloadId = dm.enqueue(dmReq)
+            val downloadId = runCatching { dm.enqueue(dmReq) }.getOrElse { err ->
+                val msg = "Download storage unavailable: ${err.message?.take(60) ?: err::class.java.simpleName}"
+                emit(lockedRequest.taskId, ScopedStage.FAILED, normalizedHost, null, msg, ScopedBlocker.STORAGE_UNAVAILABLE)
+                return@withContext blockedResult(lockedRequest, normalizedHost, ScopedBlocker.STORAGE_UNAVAILABLE, msg)
+            }
             handle.downloadId = downloadId
             val noteSuffix = if (isPowerSave) " (Battery Saver active)" else ""
             emit(lockedRequest.taskId, ScopedStage.DOWNLOADING, normalizedHost, 30, "Downloading $fileName$noteSuffix")
@@ -385,7 +391,8 @@ class ScopedAgentEngine(
             emit(lockedRequest.taskId, ScopedStage.FETCHING, normalizedHost, 35, "Fetching metadata from $normalizedHost")
             val fetched = fetchTextStrict(initialUrl, lockedRequest, handle)
             if (fetched.blocker != ScopedBlocker.NONE) {
-                emit(lockedRequest.taskId, ScopedStage.BLOCKED, normalizedHost, null, fetched.errorMessage, fetched.blocker)
+                val stage = if (fetched.blocker == ScopedBlocker.CANCELLED) ScopedStage.CANCELLED else ScopedStage.BLOCKED
+                emit(lockedRequest.taskId, stage, normalizedHost, null, fetched.errorMessage, fetched.blocker)
                 return@withContext blockedResult(lockedRequest, normalizedHost, fetched.blocker, fetched.errorMessage)
             }
 
@@ -396,7 +403,10 @@ class ScopedAgentEngine(
             } ?: fetched.finalUrl
 
             val title = meta["title"].orEmpty()
-            val queryTokens = ScopedHtmlParser.tokenizeQuery(lockedRequest.queryOrUrl)
+            val trimmedInput = lockedRequest.queryOrUrl.trim()
+            val inputIsDirectUrl = trimmedInput.contains("://") ||
+                (trimmedInput.contains('.') && !trimmedInput.contains(' '))
+            val queryTokens = if (inputIsDirectUrl) emptySet() else ScopedHtmlParser.tokenizeQuery(trimmedInput)
             val haystack = (title + " " + meta["description"].orEmpty()).lowercase(Locale.ROOT)
             val hitCount = if (queryTokens.isEmpty()) 1 else queryTokens.count { haystack.contains(it) }
             if (title.isBlank() || (queryTokens.isNotEmpty() && hitCount == 0)) {
@@ -542,6 +552,11 @@ class ScopedAgentEngine(
                         body = out.toString(Charsets.UTF_8.name())
                     )
                 }
+            } catch (io: java.io.IOException) {
+                if (handle.cancelled.get()) {
+                    return FetchResult(blocker = ScopedBlocker.CANCELLED, errorMessage = "Cancelled.")
+                }
+                throw io
             } finally {
                 if (handle.activeCall === call) handle.activeCall = null
             }
@@ -585,6 +600,11 @@ class ScopedAgentEngine(
                     }
                     return Triple(null, ScopedBlocker.NOT_FOUND_IN_DOMAIN, mime)
                 }
+            } catch (io: java.io.IOException) {
+                if (handle.cancelled.get()) {
+                    return Triple(null, ScopedBlocker.CANCELLED, null)
+                }
+                throw io
             } finally {
                 if (handle.activeCall === call) handle.activeCall = null
             }

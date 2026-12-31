@@ -29,8 +29,14 @@ class DomainLockedAgentTest {
     fun domainLockNormalizesHostsAndBlocksSpoofing() {
         assertEquals("github.com", DomainLockPolicy.normalizeHost("https://GitHub.COM:443/org/repo?tab=1"))
         assertEquals("docs.python.org", DomainLockPolicy.normalizeHost("docs.python.org."))
+        assertEquals("example.com", DomainLockPolicy.normalizeHost("example.com:8443/docs"))
         assertNull(DomainLockPolicy.normalizeHost("https://github.com@evil.com/release.apk"))
         assertNull(DomainLockPolicy.normalizeHost("javascript:alert(1)"))
+        assertNull(DomainLockPolicy.normalizeHost("data:text/html,<script>x</script>"))
+        assertNull(DomainLockPolicy.normalizeHost("mailto:user@example.com"))
+        assertNull(DomainLockPolicy.normalizeHost("intent://scan/#Intent;end"))
+        assertNull(DomainLockPolicy.normalizeHost("tel:12345"))
+        assertNull(DomainLockPolicy.normalizeHost("example.com:notaport"))
         assertNull(DomainLockPolicy.normalizeHost("file:///sdcard/test.apk"))
         assertNull(DomainLockPolicy.normalizeHost("   "))
     }

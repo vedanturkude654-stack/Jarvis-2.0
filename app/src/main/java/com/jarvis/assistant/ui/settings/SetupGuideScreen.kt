@@ -79,7 +79,15 @@ fun SetupGuideScreen(
             persona = uiState.activePersona,
             auraCenterYFraction = 0.20f
         )
-        val aura = com.jarvis.assistant.ui.theme.crystalAuraColorsFor(uiState.activePersona)
+        val aura = if (uiState.personaAccentsEnabled) {
+            com.jarvis.assistant.ui.theme.crystalAuraColorsFor(uiState.activePersona)
+        } else {
+            com.jarvis.assistant.ui.theme.PersonaAuraColors(
+                primary = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.40f),
+                secondary = androidx.compose.ui.graphics.Color(0xFF94A3B8).copy(alpha = 0.30f),
+                badgeAccent = androidx.compose.ui.graphics.Color.White
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
