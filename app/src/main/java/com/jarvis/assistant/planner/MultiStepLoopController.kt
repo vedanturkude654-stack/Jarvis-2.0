@@ -360,10 +360,13 @@ class MultiStepLoopController(
                 .removeSuffix("```")
                 .trim()
             if (cleaned.isEmpty()) return LoopDecision.Invalid("Empty planner response.")
-            if (!cleaned.startsWith("{") || !cleaned.endsWith("}")) {
+            if (!cleaned.startsWith("{") && !cleaned.startsWith("[")) {
                 return LoopDecision.NotStructured
             }
-            val obj = runCatching { JsonParser.parseString(cleaned).asJsonObject }.getOrNull()
+            val obj = runCatching {
+                val parsed = JsonParser.parseString(cleaned)
+                if (parsed.isJsonObject) parsed.asJsonObject else null
+            }.getOrNull()
                 ?: return LoopDecision.Invalid("Malformed JSON object.")
             val status = obj.get("status")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
                 ?.asString?.trim()?.uppercase()
