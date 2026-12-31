@@ -187,10 +187,18 @@ class JarvisController private constructor(context: Context) {
         routineStore = routineStore,
         aiProviderStore = aiProviderStore,
         onStatusHint = { hint ->
-            _uiState.update { it.copy(statusText = hint.take(56)) }
+            val clean = hint.take(72)
+            val curPhase = JarvisRuntimeState.state.value.phase
+            if (curPhase == AssistantPhase.THINKING || curPhase == AssistantPhase.STANDBY || curPhase == AssistantPhase.LISTENING) {
+                JarvisRuntimeState.setThinking(clean)
+            }
+            _uiState.update { it.copy(statusText = clean.take(56)) }
         },
         onProgressSpeak = { line ->
-            activeSession?.speakShortUpdate(line)
+            val session = activeSession
+            if (session != null && session.isActive() && !session.isReconnecting()) {
+                session.speakShortUpdate(line)
+            }
         }
     )
 
@@ -253,6 +261,13 @@ class JarvisController private constructor(context: Context) {
     init {
         toolDispatcher.setGoalRunner { goal, confirmed ->
             agentTaskRunner.runGoal(goal, userConfirmed = confirmed)
+        }
+        // Single shared state drives voice announcements alongside Compose UI and floating bubble.
+        JarvisRuntimeState.setVoiceListener { _, spokenLine ->
+            val session = activeSession
+            if (session != null && session.isActive() && !session.isReconnecting()) {
+                session.speakShortUpdate(spokenLine)
+            }
         }
         com.jarvis.assistant.scoped.ScopedProgressPipeline.setEventListener { event ->
             val session = activeSession
@@ -621,34 +636,55 @@ class JarvisController private constructor(context: Context) {
                     return@launch
                 }
                 val isActionGoal = Regex(
-                    "\\b(in chrome|on chrome|open chrome|open website|go to |visit |click |tap |scroll |swipe |fill |log ?in|sign ?in|and search|then search|on youtube|on amazon|on flipkart|on instagram|on whatsapp)\\b",
+                    "\\b(in chrome|on chrome|open chrome|open website|go to |visit |click |tap |scroll |swipe |fill |log ?in|sign ?in|on youtube|on amazon|on flipkart|on instagram|on whatsapp)\\b",
                     RegexOption.IGNORE_CASE
                 ).containsMatchIn(text)
                 val isQuestion = !isActionGoal && (text.contains('?') ||
-                    Regex("^(what|who|where|when|why|how|which|tell me|explain|search|find|latest|news|weather|price|score)\\b", RegexOption.IGNORE_CASE)
+                    Regex("^(what|who|where|when|why|how|which|tell me|explain|research|search|look up|find|latest|news|weather|price|score|compare)\\b", RegexOption.IGNORE_CASE)
                         .containsMatchIn(text))
                 if (isQuestion) {
                     JarvisRuntimeState.setThinking("researching...")
                     _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "researching...") }
-                    val result = searchRepository.search(text, preferences.getLanguage())
+                    val result = runCatching {
+                        searchRepository.search(text, preferences.getLanguage())
+                    }.getOrElse { err ->
+                        com.jarvis.assistant.search.GroundedAnswer(
+                            query = text,
+                            answerText = "Research error: ${err.message?.take(140) ?: err::class.java.simpleName}",
+                            sources = emptyList(),
+                            suggestions = emptyList(),
+                            isPlaceholder = false,
+                            ok = false,
+                            errorKind = err::class.java.simpleName,
+                            providerUsed = "error",
+                            grounded = false
+                        )
+                    }
+                    val safeAnswer = com.jarvis.assistant.search.GeminiGroundedSearchRepository.sanitizeAnswerText(result.answerText)
+                        ?: "Research failed (${result.errorKind ?: "empty_response"}). Please try again."
+                    val sanitized = result.copy(answerText = safeAnswer)
                     val liveActive = activeSession?.isActive() == true
                     if (!liveActive) {
-                        if (result.isPlaceholder || result.answerText.contains("HTTP ") || result.answerText.startsWith("No internet")) {
-                            JarvisRuntimeState.setError(result.answerText)
+                        if (!sanitized.ok || sanitized.isPlaceholder) {
+                            JarvisRuntimeState.setError(safeAnswer)
                         } else {
-                            JarvisRuntimeState.setDone("done")
+                            JarvisRuntimeState.setDone(safeAnswer.take(120))
                         }
                     }
                     _uiState.update { cur ->
                         cur.copy(
-                            latestAnswer = result,
+                            latestAnswer = sanitized,
                             orbState = if (liveActive) cur.orbState else OrbState.STANDBY,
-                            statusText = computeStatusText(OrbState.STANDBY, cur.hasApiKey, null)
+                            statusText = if (!sanitized.ok) safeAnswer.lowercase().take(56)
+                            else computeStatusText(OrbState.STANDBY, cur.hasApiKey, null)
                         )
                     }
-                    updateAssistantTranscript(result.answerText)
-                    if ((result.isPlaceholder || result.answerText.contains("HTTP ") || result.answerText.startsWith("No internet")) && !isLiveOrReconnecting()) {
-                        failureSpeaker.speak(result.answerText)
+                    updateAssistantTranscript(safeAnswer)
+                    val liveSession = activeSession
+                    if (liveSession != null && liveSession.isActive() && !liveSession.isReconnecting()) {
+                        liveSession.speakShortUpdate(safeAnswer.take(260))
+                    } else if (!isLiveOrReconnecting() && (!sanitized.ok || sanitized.isPlaceholder)) {
+                        failureSpeaker.speak(safeAnswer)
                     }
                 } else {
                     JarvisRuntimeState.setThinking("planning...")
@@ -932,14 +968,49 @@ class JarvisController private constructor(context: Context) {
 
     fun runInAppSearch(query: String) {
         scope.launch {
+            val cleanQuery = query.trim().ifEmpty { return@launch }
+            JarvisRuntimeState.setThinking("researching...")
             _uiState.update { it.copy(orbState = OrbState.THINKING, statusText = "researching...") }
-            val result = searchRepository.search(query, preferences.getLanguage())
+            val result = runCatching {
+                searchRepository.search(cleanQuery, preferences.getLanguage())
+            }.getOrElse { err ->
+                GroundedAnswer(
+                    query = cleanQuery,
+                    answerText = "Research error: ${err.message?.take(140) ?: err::class.java.simpleName}",
+                    sources = emptyList(),
+                    suggestions = emptyList(),
+                    isPlaceholder = false,
+                    ok = false,
+                    errorKind = err::class.java.simpleName,
+                    providerUsed = "error",
+                    grounded = false
+                )
+            }
+            val safeAnswer = GeminiGroundedSearchRepository.sanitizeAnswerText(result.answerText)
+                ?: "Research failed (${result.errorKind ?: "empty_response"}). Please try again."
+            val sanitized = result.copy(answerText = safeAnswer)
+            val liveSession = activeSession
+            val liveActive = liveSession?.isActive() == true
+            if (!liveActive) {
+                if (!sanitized.ok || sanitized.isPlaceholder) {
+                    JarvisRuntimeState.setError(safeAnswer)
+                } else {
+                    JarvisRuntimeState.setDone(safeAnswer.take(120))
+                }
+            }
             _uiState.update { cur ->
                 cur.copy(
-                    latestAnswer = result,
-                    orbState = if (activeSession?.isActive() == true) cur.orbState else OrbState.STANDBY,
-                    statusText = computeStatusText(OrbState.STANDBY, cur.hasApiKey, null)
+                    latestAnswer = sanitized,
+                    orbState = if (liveActive) cur.orbState else OrbState.STANDBY,
+                    statusText = if (!sanitized.ok) safeAnswer.lowercase().take(56)
+                    else computeStatusText(OrbState.STANDBY, cur.hasApiKey, null)
                 )
+            }
+            updateAssistantTranscript(safeAnswer)
+            if (liveSession != null && liveSession.isActive() && !liveSession.isReconnecting()) {
+                liveSession.speakShortUpdate(safeAnswer.take(260))
+            } else if (!isLiveOrReconnecting() && (!sanitized.ok || sanitized.isPlaceholder)) {
+                failureSpeaker.speak(safeAnswer)
             }
         }
     }

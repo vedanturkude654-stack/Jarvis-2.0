@@ -301,21 +301,21 @@ class GeminiLiveClient(
          * verbatim and guaranteeing a human-readable `"result"` statusMessage for immediate voice confirmation.
          */
         fun buildToolResponseJson(callId: String, name: String, responseObj: JsonObject): String {
-            val statusMessage = when {
-                responseObj.has("result") && !responseObj.get("result").isJsonNull ->
-                    responseObj.get("result").asString.takeIf { it.isNotBlank() }
-                responseObj.has("message") && !responseObj.get("message").isJsonNull ->
-                    responseObj.get("message").asString.takeIf { it.isNotBlank() }
-                responseObj.has("status") && !responseObj.get("status").isJsonNull ->
-                    responseObj.get("status").asString.takeIf { it.isNotBlank() }
-                responseObj.has("error") && !responseObj.get("error").isJsonNull ->
-                    "error: ${responseObj.get("error").asString}"
-                responseObj.get("ok")?.asBoolean == true -> "done"
-                else -> "completed"
-            } ?: "done"
+            fun safeStr(key: String): String? {
+                val el = responseObj.get(key) ?: return null
+                if (!el.isJsonPrimitive || !el.asJsonPrimitive.isString) return null
+                return com.jarvis.assistant.search.GeminiGroundedSearchRepository.sanitizeAnswerText(el.asString)
+            }
+            val okFlag = responseObj.get("ok")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean
+            val statusMessage = safeStr("result")
+                ?: safeStr("answer")
+                ?: safeStr("message")
+                ?: safeStr("status")
+                ?: safeStr("error")?.let { "error: $it" }
+                ?: if (okFlag == false) "failed" else "done"
 
             val normalizedResponse = responseObj.deepCopy().apply {
-                if (!has("result") || get("result").isJsonNull || get("result").asString.isBlank()) {
+                if (safeStr("result") == null) {
                     addProperty("result", statusMessage)
                 }
             }

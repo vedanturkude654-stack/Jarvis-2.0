@@ -80,16 +80,23 @@ class ToolDispatcher(
             val outcome = executeInternal(name, args, allowNestedBatch = true)
             val ok = outcome.response.get("ok")?.asBoolean != false
             if (ok) {
-                val doneMsg = outcome.response.get("result")?.asString
-                    ?: outcome.response.get("status")?.asString
-                    ?: outcome.response.get("message")?.asString
-                    ?: "done"
-                com.jarvis.assistant.service.JarvisRuntimeState.setDone(doneMsg)
+                val rawDone = sequenceOf("result", "answer", "status", "message")
+                    .mapNotNull { key ->
+                        val el = outcome.response.get(key)
+                        if (el != null && el.isJsonPrimitive && el.asJsonPrimitive.isString) el.asString else null
+                    }
+                    .mapNotNull { com.jarvis.assistant.search.GeminiGroundedSearchRepository.sanitizeAnswerText(it) }
+                    .firstOrNull()
+                com.jarvis.assistant.service.JarvisRuntimeState.setDone((rawDone ?: "done").take(140))
             } else {
-                val errMsg = outcome.response.get("message")?.asString
-                    ?: outcome.response.get("error")?.asString
-                    ?: "error"
-                com.jarvis.assistant.service.JarvisRuntimeState.setError(errMsg)
+                val rawErr = sequenceOf("message", "answer", "result", "error")
+                    .mapNotNull { key ->
+                        val el = outcome.response.get(key)
+                        if (el != null && el.isJsonPrimitive && el.asJsonPrimitive.isString) el.asString else null
+                    }
+                    .mapNotNull { com.jarvis.assistant.search.GeminiGroundedSearchRepository.sanitizeAnswerText(it) }
+                    .firstOrNull()
+                com.jarvis.assistant.service.JarvisRuntimeState.setError((rawErr ?: "error").take(160))
             }
             outcome
         } catch (t: Throwable) {
@@ -647,21 +654,47 @@ class ToolDispatcher(
     })
 
     private suspend fun handleGroundedSearch(args: JsonObject): ToolOutcome {
-        val query = args.get("query")?.asString?.trim().orEmpty()
+        val query = args.get("query")
+            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+            ?.asString?.trim().orEmpty()
         if (query.isBlank()) {
             return ToolOutcome(JsonObject().apply {
                 addProperty("ok", false)
                 addProperty("error", "missing_query")
+                addProperty("result", "Ask the user to repeat their question.")
                 addProperty("message", "Ask the user to repeat their question.")
             })
         }
-        val language = args.get("language")?.asString?.trim()?.ifEmpty { preferences.getLanguage() }
+        val language = args.get("language")
+            ?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+            ?.asString?.trim()?.ifEmpty { preferences.getLanguage() }
             ?: preferences.getLanguage()
-        val result = searchRepository.search(query, language)
-        onGroundedAnswer(result)
+        val chromePref = preferences.openSearchInChrome.value
+        runCatching {
+            android.util.Log.d(
+                "JarvisResearch",
+                "tool=answer_with_search lang=$language openSearchInChrome=$chromePref query=\"${
+                    com.jarvis.assistant.search.GeminiGroundedSearchRepository.redactAndPreview(query, 120)
+                }\""
+            )
+        }
+        ServiceLogBuffer.log("search", "tool answer_with_search query=\"${query.take(80)}\" lang=$language")
 
+        val result = searchRepository.search(query, language)
+        val safeSummary = com.jarvis.assistant.search.GeminiGroundedSearchRepository.sanitizeAnswerText(result.answerText)
+            ?: if (result.ok) {
+                "No readable answer was returned for \"$query\"."
+            } else {
+                "Research failed (${result.errorKind ?: "unknown_error"}) for \"$query\"."
+            }
+        val effectiveOk = result.ok &&
+            com.jarvis.assistant.search.GeminiGroundedSearchRepository.sanitizeAnswerText(result.answerText) != null
+        val sanitizedResult = result.copy(answerText = safeSummary, ok = effectiveOk)
+        onGroundedAnswer(sanitizedResult)
+
+        // Fallback ONLY: never launch Chrome when in-app research succeeded.
         var openedInChrome = false
-        if (preferences.openSearchInChrome.value) {
+        if (!effectiveOk && chromePref) {
             val searchUrl = "https://www.google.com/search?q=${android.net.Uri.encode(result.query)}"
             if (com.jarvis.assistant.search.SafeUrlValidator.isAllowedWebUrl(searchUrl)) {
                 val intent = android.content.Intent(
@@ -673,7 +706,6 @@ class ToolDispatcher(
                 }
                 openedInChrome = runCatching { context.startActivity(intent); true }
                     .getOrElse {
-                        // Fallback to default browser if Chrome package is unavailable.
                         val fallback = android.content.Intent(
                             android.content.Intent.ACTION_VIEW,
                             android.net.Uri.parse(searchUrl)
@@ -684,7 +716,7 @@ class ToolDispatcher(
         }
 
         val sourcesArr = JsonArray().apply {
-            result.sources.forEach { src ->
+            sanitizedResult.sources.forEach { src ->
                 add(JsonObject().apply {
                     addProperty("title", src.title)
                     addProperty("url", src.url)
@@ -692,25 +724,48 @@ class ToolDispatcher(
             }
         }
         val suggestionsArr = JsonArray().apply {
-            result.suggestions.forEach { add(it) }
+            sanitizedResult.suggestions.forEach { add(it) }
         }
+        val sourceNames = sanitizedResult.sources.take(2).map { it.title }.filter { it.isNotBlank() }
+        val instruction = when {
+            effectiveOk && sourceNames.isNotEmpty() ->
+                "Speak the returned answer concisely inside Jarvis in the user's language, briefly naming sources (${sourceNames.joinToString(", ")}). Do NOT say 'undefined' and do NOT open Chrome."
+            effectiveOk ->
+                "Speak the returned answer concisely inside Jarvis in the user's language. Do NOT say 'undefined' and do NOT tell the user to read Chrome."
+            openedInChrome ->
+                "In-app search failed ($safeSummary). Chrome was opened strictly as a fallback — wait for it to load, read 2-3 results using Accessibility/OCR, and summarize them. Do NOT say 'undefined' and do NOT tell the user to read it themselves."
+            else ->
+                "In-app research failed. Speak this exact reason clearly: $safeSummary. Never say 'undefined'."
+        }
+
+        runCatching {
+            android.util.Log.d(
+                "JarvisResearch",
+                "tool=answer_with_search done ok=$effectiveOk grounded=${sanitizedResult.grounded} " +
+                    "sources=${sanitizedResult.sources.size} answerLen=${safeSummary.length} " +
+                    "openedInChrome=$openedInChrome err=${sanitizedResult.errorKind ?: "none"}"
+            )
+        }
+        ServiceLogBuffer.log(
+            "search",
+            "result ok=$effectiveOk grounded=${sanitizedResult.grounded} sources=${sanitizedResult.sources.size} err=${sanitizedResult.errorKind ?: "none"}"
+        )
+
         return ToolOutcome(JsonObject().apply {
-            addProperty("ok", true)
-            addProperty("query", result.query)
-            addProperty("answer", result.answerText)
+            addProperty("ok", effectiveOk)
+            addProperty("query", sanitizedResult.query)
+            addProperty("result", safeSummary)
+            addProperty("answer", safeSummary)
+            addProperty("message", safeSummary)
+            addProperty("grounded", sanitizedResult.grounded)
+            if (sanitizedResult.providerUsed.isNotBlank()) addProperty("provider", sanitizedResult.providerUsed)
+            if (!effectiveOk) addProperty("error", sanitizedResult.errorKind ?: "search_failed")
             addProperty("opened_in_chrome", openedInChrome)
-            addProperty("is_placeholder", result.isPlaceholder)
-            if (result.notice != null) addProperty("notice", result.notice)
+            addProperty("is_placeholder", sanitizedResult.isPlaceholder)
+            if (sanitizedResult.notice != null) addProperty("notice", sanitizedResult.notice)
             add("sources", sourcesArr)
             add("suggestions", suggestionsArr)
-            addProperty(
-                "instruction",
-                if (openedInChrome) {
-                    "Speak this answer clearly and briefly note that search results were opened in Chrome."
-                } else {
-                    "Speak this answer clearly inside Jarvis in the user's language. Do NOT open Chrome or any link automatically."
-                }
-            )
+            addProperty("instruction", instruction)
         })
     }
 

@@ -127,10 +127,15 @@ class FloatingJarvisOverlay(
                 val ringColor = when (snap.phase) {
                     com.jarvis.assistant.service.AssistantPhase.LISTENING -> Color.parseColor("#38BDF8")
                     com.jarvis.assistant.service.AssistantPhase.EXECUTING,
+                    com.jarvis.assistant.service.AssistantPhase.VERIFYING,
                     com.jarvis.assistant.service.AssistantPhase.THINKING -> Color.parseColor("#F59E0B")
-                    com.jarvis.assistant.service.AssistantPhase.SPEAKING -> Color.parseColor("#34D399")
+                    com.jarvis.assistant.service.AssistantPhase.WAITING_CONFIRM,
+                    com.jarvis.assistant.service.AssistantPhase.PAUSED -> Color.parseColor("#A855F7")
+                    com.jarvis.assistant.service.AssistantPhase.SPEAKING,
+                    com.jarvis.assistant.service.AssistantPhase.DONE -> Color.parseColor("#34D399")
                     com.jarvis.assistant.service.AssistantPhase.ERROR -> Color.parseColor("#F87171")
-                    else -> Color.parseColor("#333333")
+                    com.jarvis.assistant.service.AssistantPhase.CANCELLED,
+                    com.jarvis.assistant.service.AssistantPhase.STANDBY -> Color.parseColor("#333333")
                 }
                 (badge.background as? GradientDrawable)?.setStroke(dp(2), ringColor)
                 panelStatusView?.text = "JARVIS · ${snap.phase.label.uppercase()} · ${snap.statusText}"

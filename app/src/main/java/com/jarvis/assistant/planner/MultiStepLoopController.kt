@@ -42,6 +42,7 @@ sealed interface LoopDecision {
     data class Completed(val summary: String) : LoopDecision
     data object Wait : LoopDecision
     data class Actions(val actions: List<LoopUiAction>) : LoopDecision
+    data class Invalid(val reason: String) : LoopDecision
     data object NotStructured : LoopDecision
 }
 
@@ -265,12 +266,90 @@ class MultiStepLoopController(
             }
         }
 
+        const val MAX_ACTION_RETRIES = 2
+        const val MAX_PLAN_STEPS = 12
+
+        val ALLOWED_ACTION_TYPES = setOf(
+            "NONE", "WAIT", "CLICK", "TAP", "SWIPE", "SET_TEXT",
+            "BACK", "HOME", "RECENTS", "OPEN_APP", "OPEN_URL"
+        )
+
+        /** Strictly validates a planner `set_plan` steps array (1..12 non-blank strings). */
+        fun validatePlanSteps(rawSteps: JsonArray?): Result<List<String>> {
+            if (rawSteps == null || rawSteps.size() == 0) {
+                return Result.failure(IllegalArgumentException("Plan steps array is empty or missing."))
+            }
+            if (rawSteps.size() > MAX_PLAN_STEPS) {
+                return Result.failure(IllegalArgumentException("Plan exceeds maximum of $MAX_PLAN_STEPS steps."))
+            }
+            val cleaned = mutableListOf<String>()
+            rawSteps.forEachIndexed { idx, el ->
+                if (!el.isJsonPrimitive || !el.asJsonPrimitive.isString) {
+                    return Result.failure(IllegalArgumentException("Plan step #${idx + 1} must be a string."))
+                }
+                val s = el.asString.trim()
+                if (s.isEmpty()) {
+                    return Result.failure(IllegalArgumentException("Plan step #${idx + 1} is blank."))
+                }
+                cleaned.add(s.take(80))
+            }
+            return Result.success(cleaned)
+        }
+
+        /** Validates one structured UI action against strict type, coordinate, text, and URL rules. */
+        fun validateAction(action: LoopUiAction): String? {
+            if (action.type !in ALLOWED_ACTION_TYPES) {
+                return "Unsupported action type '${action.type}'."
+            }
+            fun invalidCoord(v: Float?, name: String): Boolean =
+                v == null || !v.isFinite() || v < 0f || v > 10_000f
+            return when (action.type) {
+                "NONE", "WAIT", "BACK", "HOME", "RECENTS" -> null
+                "CLICK", "TAP" -> {
+                    if (invalidCoord(action.x, "x") || invalidCoord(action.y, "y")) {
+                        "${action.type} requires finite non-negative x and y coordinates."
+                    } else null
+                }
+                "SWIPE" -> {
+                    when {
+                        invalidCoord(action.x1, "x1") || invalidCoord(action.y1, "y1") ||
+                            invalidCoord(action.x2, "x2") || invalidCoord(action.y2, "y2") ->
+                            "SWIPE requires finite non-negative x1, y1, x2, y2 coordinates."
+                        action.durationMs !in 50L..3_000L ->
+                            "SWIPE duration_ms must be between 50 and 3000."
+                        else -> null
+                    }
+                }
+                "SET_TEXT" -> {
+                    when {
+                        action.text.isNullOrBlank() -> "SET_TEXT requires non-blank text."
+                        action.x != null && (!action.x.isFinite() || action.x < 0f) -> "SET_TEXT x must be finite >= 0."
+                        action.y != null && (!action.y.isFinite() || action.y < 0f) -> "SET_TEXT y must be finite >= 0."
+                        else -> null
+                    }
+                }
+                "OPEN_APP" -> {
+                    if (action.packageName.isNullOrBlank()) "OPEN_APP requires non-blank packageName." else null
+                }
+                "OPEN_URL" -> {
+                    val url = action.url?.trim().orEmpty()
+                    val schemeOk = url.startsWith("https://", ignoreCase = true) ||
+                        url.startsWith("http://", ignoreCase = true)
+                    if (!schemeOk || url.contains(' ')) {
+                        "OPEN_URL requires a valid http:// or https:// URL."
+                    } else null
+                }
+                else -> "Unsupported action type '${action.type}'."
+            }
+        }
+
         /**
-         * Parses Gemini's structured JSON loop output if the model replied with JSON instead of a
-         * native `functionCall`:
-         * - `{"status": "COMPLETED"}`
+         * Strictly parses Gemini's JSON loop output:
+         * - `{"status": "COMPLETED", "summary": "..."}`
          * - `{"status": "IN_PROGRESS", "action": "NONE"}`
          * - `{"status": "IN_PROGRESS", "actions": [{"type": "CLICK", "x": 540, "y": 1200}, ...]}`
+         * Returns [LoopDecision.Invalid] for malformed JSON or schema violations so the runner
+         * NEVER falsely treats invalid output as completed.
          */
         fun parseLoopDecision(rawText: String): LoopDecision {
             val cleaned = rawText
@@ -280,48 +359,65 @@ class MultiStepLoopController(
                 .removePrefix("```")
                 .removeSuffix("```")
                 .trim()
+            if (cleaned.isEmpty()) return LoopDecision.Invalid("Empty planner response.")
             if (!cleaned.startsWith("{") || !cleaned.endsWith("}")) {
                 return LoopDecision.NotStructured
             }
             val obj = runCatching { JsonParser.parseString(cleaned).asJsonObject }.getOrNull()
-                ?: return LoopDecision.NotStructured
-            val status = obj.get("status")?.asString?.trim()?.uppercase()
-                ?: return LoopDecision.NotStructured
+                ?: return LoopDecision.Invalid("Malformed JSON object.")
+            val status = obj.get("status")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                ?.asString?.trim()?.uppercase()
+                ?: return LoopDecision.Invalid("Missing string 'status' field.")
 
             if (status == "COMPLETED") {
-                val summary = obj.get("summary")?.asString?.trim().orEmpty()
+                val summary = obj.get("summary")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
                 return LoopDecision.Completed(summary)
             }
             if (status != "IN_PROGRESS") {
-                return LoopDecision.NotStructured
+                return LoopDecision.Invalid("Unknown status '$status'. Use IN_PROGRESS or COMPLETED.")
             }
-            val singleAction = obj.get("action")?.asString?.trim()?.uppercase()
+            val singleAction = obj.get("action")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                ?.asString?.trim()?.uppercase()
             if (singleAction == "NONE" || singleAction == "WAIT") {
                 return LoopDecision.Wait
             }
 
-            val arr = obj.getAsJsonArray("actions") ?: return LoopDecision.NotStructured
-            val parsed = arr.mapNotNull { el ->
-                val a = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
-                val type = a.get("type")?.asString?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
-                    ?: return@mapNotNull null
-                LoopUiAction(
-                    type = type,
-                    x = a.get("x")?.takeIf { !it.isJsonNull }?.asFloat,
-                    y = a.get("y")?.takeIf { !it.isJsonNull }?.asFloat,
-                    x1 = a.get("x1")?.takeIf { !it.isJsonNull }?.asFloat,
-                    y1 = a.get("y1")?.takeIf { !it.isJsonNull }?.asFloat,
-                    x2 = a.get("x2")?.takeIf { !it.isJsonNull }?.asFloat,
-                    y2 = a.get("y2")?.takeIf { !it.isJsonNull }?.asFloat,
-                    durationMs = a.get("duration_ms")?.takeIf { !it.isJsonNull }?.asLong ?: 320L,
-                    text = a.get("text")?.takeIf { !it.isJsonNull }?.asString,
-                    submit = a.get("submit")?.takeIf { !it.isJsonNull }?.asBoolean ?: false,
-                    packageName = a.get("packageName")?.takeIf { !it.isJsonNull }?.asString
-                        ?: a.get("package_name")?.takeIf { !it.isJsonNull }?.asString,
-                    url = a.get("url")?.takeIf { !it.isJsonNull }?.asString
-                )
+            val arr = obj.get("actions")?.takeIf { it.isJsonArray }?.asJsonArray
+                ?: return LoopDecision.Invalid("IN_PROGRESS requires an 'actions' array or action='NONE'.")
+            if (arr.size() == 0) {
+                return LoopDecision.Invalid("'actions' array cannot be empty.")
             }
-            return if (parsed.isEmpty()) LoopDecision.Wait else LoopDecision.Actions(parsed)
+            val parsed = mutableListOf<LoopUiAction>()
+            arr.forEachIndexed { idx, el ->
+                val a = el.takeIf { it.isJsonObject }?.asJsonObject
+                    ?: return LoopDecision.Invalid("actions[$idx] must be a JSON object.")
+                val type = a.get("type")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                    ?.asString?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
+                    ?: return LoopDecision.Invalid("actions[$idx] missing string 'type'.")
+                val action = try {
+                    LoopUiAction(
+                        type = type,
+                        x = a.get("x")?.takeIf { !it.isJsonNull }?.asFloat,
+                        y = a.get("y")?.takeIf { !it.isJsonNull }?.asFloat,
+                        x1 = a.get("x1")?.takeIf { !it.isJsonNull }?.asFloat,
+                        y1 = a.get("y1")?.takeIf { !it.isJsonNull }?.asFloat,
+                        x2 = a.get("x2")?.takeIf { !it.isJsonNull }?.asFloat,
+                        y2 = a.get("y2")?.takeIf { !it.isJsonNull }?.asFloat,
+                        durationMs = a.get("duration_ms")?.takeIf { !it.isJsonNull }?.asLong ?: 320L,
+                        text = a.get("text")?.takeIf { !it.isJsonNull }?.asString,
+                        submit = a.get("submit")?.takeIf { !it.isJsonNull }?.asBoolean ?: false,
+                        packageName = a.get("packageName")?.takeIf { !it.isJsonNull }?.asString
+                            ?: a.get("package_name")?.takeIf { !it.isJsonNull }?.asString,
+                        url = a.get("url")?.takeIf { !it.isJsonNull }?.asString
+                    )
+                } catch (_: Throwable) {
+                    return LoopDecision.Invalid("actions[$idx] contains an invalid field type.")
+                }
+                val err = validateAction(action)
+                if (err != null) return LoopDecision.Invalid("actions[$idx]: $err")
+                parsed.add(action)
+            }
+            return LoopDecision.Actions(parsed)
         }
     }
 }

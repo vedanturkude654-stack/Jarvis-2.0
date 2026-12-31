@@ -218,10 +218,17 @@ class AgentTaskRunner(
             var stepsExecuted = 0
             var lastTextReply = ""
             var consecutiveErrors = 0
+            var invalidPlanRetries = 0
             var confirmedForRun = userConfirmed
+
+            com.jarvis.assistant.service.JarvisRuntimeState.setThinking("planning: ${cleanGoal.take(40)}")
+            logPhase("OBSERVING", "goal_started provider=${activeCfg?.provider?.id ?: "gemini"}")
 
             try {
                 for (turn in 0 until MAX_AGENT_TURNS) {
+                    if (loopController.shouldStopMaxSteps(turn)) {
+                        break
+                    }
                     if (planner.isCancelled()) {
                         return@withContext finishAndRecord(
                             goal = cleanGoal,
@@ -255,6 +262,8 @@ class AgentTaskRunner(
 
                     val functionCalls = mutableListOf<JsonObject>()
                     val textParts = mutableListOf<String>()
+                    com.jarvis.assistant.service.JarvisRuntimeState.setThinking("planning step ${turn + 1}...")
+                    logPhase("DECIDING", "turn=${turn + 1}/$MAX_AGENT_TURNS")
 
                     if (useOpenAiAdapter && activeCfg != null) {
                         val adapter = AiProviderRegistry.adapterFor(activeCfg.provider)
@@ -371,7 +380,10 @@ class AgentTaskRunner(
                         val decision = MultiStepLoopController.parseLoopDecision(lastTextReply)
                         when (decision) {
                             is LoopDecision.Wait -> {
+                                invalidPlanRetries = 0
                                 loopController.transition(LoopState.VERIFYING)
+                                com.jarvis.assistant.service.JarvisRuntimeState.setVerifying("waiting for screen update...")
+                                logPhase("VERIFYING", "planner_wait")
                                 delay(650)
                                 val nextScreen = captureCompactScreenSafe()
                                 if (nextScreen?.blockedReason != null) {
@@ -422,10 +434,25 @@ class AgentTaskRunner(
                                 continue
                             }
                             is LoopDecision.Actions -> {
+                                invalidPlanRetries = 0
                                 loopController.transition(LoopState.EXECUTING)
-                                val actionResults = JsonArray()
-                                var actionStoppedForSafety = false
-                                for (action in decision.actions) {
+                                // Strict Phase 1 executor: execute ONLY ONE action per cycle -> wait -> verify -> retry twice.
+                                val action = decision.actions.first()
+                                val deferredCount = (decision.actions.size - 1).coerceAtLeast(0)
+                                val stepIndex = stepsExecuted++
+                                val label = action.type.lowercase() + (action.text?.take(20)?.let { " \"$it\"" } ?: "")
+                                if (stepIndex < stepLabels.size) stepLabels[stepIndex] = label else stepLabels.add(label)
+                                syncPlanSteps(cleanGoal, stepLabels, activeIndex = stepIndex)
+                                com.jarvis.assistant.service.JarvisRuntimeState.setExecuting(action.type.lowercase(), label)
+                                logPhase("EXECUTING", "action=${action.type} deferred=$deferredCount")
+
+                                var aRes = JsonObject()
+                                var aOk = false
+                                var aErr: String? = null
+                                val maxAttempts = 1 + MultiStepLoopController.MAX_ACTION_RETRIES
+                                var attempt = 0
+                                while (attempt < maxAttempts) {
+                                    attempt++
                                     if (planner.isCancelled()) {
                                         return@withContext finishAndRecord(
                                             goal = cleanGoal,
@@ -440,111 +467,149 @@ class AgentTaskRunner(
                                             markCancelled = true
                                         )
                                     }
-                                    val stepIndex = stepsExecuted++
-                                    val label = action.type.lowercase() + (action.text?.take(20)?.let { " \"$it\"" } ?: "")
-                                    if (stepIndex < stepLabels.size) stepLabels[stepIndex] = label else stepLabels.add(label)
-                                    syncPlanSteps(cleanGoal, stepLabels, activeIndex = stepIndex)
-                                    val aRes = executeStructuredLoopAction(action, confirmedForRun)
-                                    actionResults.add(aRes)
-                                    val aErr = aRes.get("error")?.asString
-                                    val aOk = aRes.get("ok")?.asBoolean == true
-                                    updateStepState(stepIndex, if (aOk) StepState.DONE else StepState.FAILED, aErr ?: if (aOk) "done" else "failed")
-                                    if (aOk) {
-                                        doneItems.add(label)
-                                        historySteps.add(TaskHistoryStep(label, "done", "ui_action"))
-                                        loopController.recordHistory("$label:ok")
-                                    } else {
-                                        failedItems.add("$label (${aErr ?: "failed"})")
-                                        historySteps.add(TaskHistoryStep(label, "failed", aErr ?: "failed"))
-                                        loopController.recordHistory("$label:${aErr ?: "fail"}")
-                                    }
-                                    if (aErr == "user_step_required" || aErr == "confirmation_required" || aErr == "blocked_sensitive_app") {
-                                        actionStoppedForSafety = true
-                                        return@withContext finishAndRecord(
-                                            goal = cleanGoal,
-                                            ok = false,
-                                            status = if (doneItems.isNotEmpty()) "partial" else "paused",
-                                            summary = aRes.get("message")?.asString ?: "Stopped for safety ($aErr).",
-                                            stepsExecuted = stepsExecuted,
-                                            doneItems = doneItems,
-                                            failedItems = failedItems,
-                                            historySteps = historySteps,
-                                            needsConfirmation = aErr == "confirmation_required",
-                                            confirmationPrompt = if (aErr == "confirmation_required") aRes.get("message")?.asString else null,
-                                            needsUserAction = aErr == "user_step_required",
-                                            pauseReason = aRes.get("reason")?.asString,
-                                            pausePrompt = if (aErr == "user_step_required") aRes.get("message")?.asString else null,
-                                            error = aErr
-                                        )
+                                    aRes = executeStructuredLoopAction(action, confirmedForRun)
+                                    aErr = aRes.get("error")?.asString
+                                    aOk = aRes.get("ok")?.asBoolean == true
+                                    logPhase("EXECUTING", "action=${action.type} attempt=$attempt/$maxAttempts ok=$aOk err=${aErr ?: "none"}")
+
+                                    // Never retry safety/confirmation/permission pauses.
+                                    if (aOk || aErr in NON_RETRYABLE_ACTION_ERRORS) break
+                                    if (attempt < maxAttempts) {
+                                        com.jarvis.assistant.service.JarvisRuntimeState.setVerifying("retrying $label ($attempt/${MultiStepLoopController.MAX_ACTION_RETRIES})...", action.type.lowercase())
+                                        delay(450)
                                     }
                                 }
-                                if (!actionStoppedForSafety) {
-                                    delay(480)
-                                    val postScreen = captureCompactScreenSafe()
-                                    if (postScreen?.blockedReason != null) {
-                                        val reason = postScreen.blockedReason
-                                        return@withContext finishAndRecord(
-                                            goal = cleanGoal,
-                                            ok = false,
-                                            status = if (doneItems.isNotEmpty()) "partial" else "paused",
-                                            summary = "Please complete this $reason step yourself for safety.",
-                                            stepsExecuted = stepsExecuted,
-                                            doneItems = doneItems,
-                                            failedItems = failedItems,
-                                            historySteps = historySteps,
-                                            needsUserAction = reason != "blocked_sensitive_app",
-                                            pauseReason = reason,
-                                            pausePrompt = if (reason != "blocked_sensitive_app") "Please complete this $reason step yourself." else null,
-                                            error = if (reason == "blocked_sensitive_app") "blocked_sensitive_app" else "user_step_required"
-                                        )
+
+                                updateStepState(stepIndex, if (aOk) StepState.DONE else StepState.FAILED, aErr ?: if (aOk) "done" else "failed")
+                                if (aOk) {
+                                    doneItems.add(label)
+                                    historySteps.add(TaskHistoryStep(label, "done", "ui_action attempt=$attempt"))
+                                    loopController.recordHistory("$label:ok")
+                                } else {
+                                    failedItems.add("$label (${aErr ?: "failed"})")
+                                    historySteps.add(TaskHistoryStep(label, "failed", "${aErr ?: "failed"} attempt=$attempt"))
+                                    loopController.recordHistory("$label:${aErr ?: "fail"}")
+                                }
+                                if (aErr == "user_step_required" || aErr == "confirmation_required" || aErr == "blocked_sensitive_app" || aErr == "accessibility_off") {
+                                    return@withContext finishAndRecord(
+                                        goal = cleanGoal,
+                                        ok = false,
+                                        status = if (doneItems.isNotEmpty()) "partial" else "paused",
+                                        summary = aRes.get("message")?.asString ?: "Stopped for safety ($aErr).",
+                                        stepsExecuted = stepsExecuted,
+                                        doneItems = doneItems,
+                                        failedItems = failedItems,
+                                        historySteps = historySteps,
+                                        needsConfirmation = aErr == "confirmation_required",
+                                        confirmationPrompt = if (aErr == "confirmation_required") aRes.get("message")?.asString else null,
+                                        needsUserAction = aErr == "user_step_required" || aErr == "accessibility_off",
+                                        pauseReason = aRes.get("reason")?.asString ?: if (aErr == "accessibility_off") "permission" else null,
+                                        pausePrompt = if (aErr == "user_step_required" || aErr == "accessibility_off") aRes.get("message")?.asString else null,
+                                        error = aErr
+                                    )
+                                }
+
+                                // Wait & verify the resulting screen state before asking planner for the next step.
+                                loopController.transition(LoopState.VERIFYING)
+                                com.jarvis.assistant.service.JarvisRuntimeState.setVerifying("verifying $label...", action.type.lowercase())
+                                delay(480)
+                                val postScreen = captureCompactScreenSafe()
+                                if (postScreen?.blockedReason != null) {
+                                    val reason = postScreen.blockedReason
+                                    return@withContext finishAndRecord(
+                                        goal = cleanGoal,
+                                        ok = false,
+                                        status = if (doneItems.isNotEmpty()) "partial" else "paused",
+                                        summary = "Please complete this $reason step yourself for safety.",
+                                        stepsExecuted = stepsExecuted,
+                                        doneItems = doneItems,
+                                        failedItems = failedItems,
+                                        historySteps = historySteps,
+                                        needsUserAction = reason != "blocked_sensitive_app",
+                                        pauseReason = reason,
+                                        pausePrompt = if (reason != "blocked_sensitive_app") "Please complete this $reason step yourself." else null,
+                                        error = if (reason == "blocked_sensitive_app") "blocked_sensitive_app" else "user_step_required"
+                                    )
+                                }
+                                if (postScreen != null && loopController.recordScreenProgress(postScreen.signature())) {
+                                    return@withContext finishAndRecord(
+                                        goal = cleanGoal,
+                                        ok = false,
+                                        status = if (doneItems.isNotEmpty()) "partial" else "failed",
+                                        summary = buildReport("Stopped: no progress after $MAX_UNCHANGED_STEPS consecutive attempts.", doneItems, failedItems),
+                                        stepsExecuted = stepsExecuted,
+                                        doneItems = doneItems,
+                                        failedItems = failedItems,
+                                        historySteps = historySteps,
+                                        error = "no_progress_stop"
+                                    )
+                                }
+                                logPhase("VERIFYING", "action=${action.type} screen_changed=${loopController.unchangedScreenCount == 0}")
+                                val feedbackText = buildString {
+                                    append("ACTION_RESULT (one action executed, attempts=").append(attempt).append("): ").append(aRes.toString()).append('\n')
+                                    if (deferredCount > 0) {
+                                        append("NOTE: ").append(deferredCount).append(" remaining queued action(s) were deferred so you can re-check the NEW screen state before choosing the next single action.\n")
                                     }
-                                    if (postScreen != null && loopController.recordScreenProgress(postScreen.signature())) {
-                                        return@withContext finishAndRecord(
-                                            goal = cleanGoal,
-                                            ok = false,
-                                            status = if (doneItems.isNotEmpty()) "partial" else "failed",
-                                            summary = buildReport("Stopped: no progress after $MAX_UNCHANGED_STEPS consecutive attempts.", doneItems, failedItems),
-                                            stepsExecuted = stepsExecuted,
-                                            doneItems = doneItems,
-                                            failedItems = failedItems,
-                                            historySteps = historySteps,
-                                            error = "no_progress_stop"
+                                    append(
+                                        MultiStepLoopController.formatLoopScreenObservation(
+                                            screenState = postScreen,
+                                            screenChanged = loopController.unchangedScreenCount == 0,
+                                            recentHistory = loopController.recentHistory()
                                         )
-                                    }
-                                    val feedbackText = buildString {
-                                        append("ACTION_RESULTS: ").append(actionResults.toString()).append('\n')
-                                        append(
-                                            MultiStepLoopController.formatLoopScreenObservation(
-                                                screenState = postScreen,
-                                                screenChanged = loopController.unchangedScreenCount == 0,
-                                                recentHistory = loopController.recentHistory()
-                                            )
-                                        )
-                                    }
-                                    if (useOpenAiAdapter) {
-                                        openAiMessages.add(AiChatMessage(role = "user", content = feedbackText))
-                                    } else {
-                                        contents.add(JsonObject().apply {
-                                            addProperty("role", "user")
-                                            add("parts", JsonArray().apply {
-                                                add(JsonObject().apply { addProperty("text", feedbackText) })
-                                            })
+                                    )
+                                }
+                                if (useOpenAiAdapter) {
+                                    openAiMessages.add(AiChatMessage(role = "user", content = feedbackText))
+                                } else {
+                                    contents.add(JsonObject().apply {
+                                        addProperty("role", "user")
+                                        add("parts", JsonArray().apply {
+                                            add(JsonObject().apply { addProperty("text", feedbackText) })
                                         })
-                                    }
+                                    })
                                 }
                                 continue
                             }
-                            is LoopDecision.Completed, LoopDecision.NotStructured -> {
+                            is LoopDecision.Invalid, is LoopDecision.NotStructured -> {
+                                // NEVER claim completion on malformed/unstructured planner output!
+                                invalidPlanRetries++
+                                val reason = when (decision) {
+                                    is LoopDecision.Invalid -> decision.reason
+                                    else -> "Response was plain text with no tool call or strict JSON status."
+                                }
+                                logPhase("DECIDING", "invalid_plan attempt=$invalidPlanRetries reason=${reason.take(64)}")
+                                if (invalidPlanRetries > MultiStepLoopController.MAX_ACTION_RETRIES) {
+                                    return@withContext finishAndRecord(
+                                        goal = cleanGoal,
+                                        ok = false,
+                                        status = if (doneItems.isNotEmpty()) "partial" else "failed",
+                                        summary = buildReport("Stopped: planner returned invalid plan format ($reason).", doneItems, failedItems),
+                                        stepsExecuted = stepsExecuted,
+                                        doneItems = doneItems,
+                                        failedItems = failedItems,
+                                        historySteps = historySteps,
+                                        error = "invalid_plan_json"
+                                    )
+                                }
+                                val correction = "VALIDATION ERROR: $reason Respond with either a tool call (e.g. task_done) OR a strict JSON object: {\"status\":\"IN_PROGRESS\",\"action\":\"NONE\"}, {\"status\":\"IN_PROGRESS\",\"actions\":[...]}, or {\"status\":\"COMPLETED\",\"summary\":\"...\"}. Never guess completion."
+                                if (useOpenAiAdapter) {
+                                    openAiMessages.add(AiChatMessage(role = "user", content = correction))
+                                } else {
+                                    contents.add(JsonObject().apply {
+                                        addProperty("role", "user")
+                                        add("parts", JsonArray().apply {
+                                            add(JsonObject().apply { addProperty("text", correction) })
+                                        })
+                                    })
+                                }
+                                continue
+                            }
+                            is LoopDecision.Completed -> {
                                 loopController.transition(LoopState.COMPLETED)
-                                val summary = when (decision) {
-                                    is LoopDecision.Completed -> decision.summary.ifBlank {
-                                        buildReport("Task finished.", doneItems, failedItems)
-                                    }
-                                    else -> lastTextReply.ifBlank {
-                                        buildReport("Task finished.", doneItems, failedItems)
-                                    }
+                                val summary = decision.summary.ifBlank {
+                                    buildReport("Task finished.", doneItems, failedItems)
                                 }.take(320)
-                                if (failedItems.isEmpty() && doneItems.size >= 2) {
+                                if (failedItems.isEmpty() && doneItems.size >= 2 && !hitSensitiveGate && !usedConfirmableTool) {
                                     maybeSaveLearnedRoutine(cleanGoal, learnableSteps)
                                 }
                                 return@withContext finishAndRecord(
@@ -585,21 +650,31 @@ class AgentTaskRunner(
                         val callId = call.get("id")?.asString?.trim()?.takeIf { it.isNotEmpty() }
                         val args = call.getAsJsonObject("args") ?: JsonObject()
 
-                        // Local planning tool: display the planned steps upfront on screen.
+                        // Local planning tool: strictly validate and display the planned steps upfront on screen.
                         if (name == "set_plan") {
-                            val planned = args.getAsJsonArray("steps")
-                                ?.mapNotNull { it.asString?.trim()?.takeIf(String::isNotEmpty) }
-                                .orEmpty()
-                            if (planned.isNotEmpty()) {
-                                stepLabels.clear()
-                                stepLabels.addAll(planned)
-                                planner.beginPlan(cleanGoal, planned)
-                                onStatusHint("plan ready (${planned.size} steps)")
-                            }
-                            val planResp = JsonObject().apply {
-                                addProperty("ok", true)
-                                addProperty("shown_steps", planned.size)
-                            }
+                            val planValidation = MultiStepLoopController.validatePlanSteps(args.getAsJsonArray("steps"))
+                            val planResp = planValidation.fold(
+                                onSuccess = { planned ->
+                                    stepLabels.clear()
+                                    stepLabels.addAll(planned)
+                                    planner.beginPlan(cleanGoal, planned)
+                                    com.jarvis.assistant.service.JarvisRuntimeState.setThinking("plan ready (${planned.size} steps)")
+                                    logPhase("DECIDING", "plan_validated steps=${planned.size}")
+                                    onStatusHint("plan ready (${planned.size} steps)")
+                                    JsonObject().apply {
+                                        addProperty("ok", true)
+                                        addProperty("shown_steps", planned.size)
+                                    }
+                                },
+                                onFailure = { err ->
+                                    logPhase("DECIDING", "plan_rejected reason=${err.message?.take(64)}")
+                                    JsonObject().apply {
+                                        addProperty("ok", false)
+                                        addProperty("error", "invalid_plan_schema")
+                                        addProperty("message", err.message ?: "Invalid plan steps.")
+                                    }
+                                }
+                            )
                             if (useOpenAiAdapter) {
                                 openAiMessages.add(
                                     AiChatMessage(
@@ -685,7 +760,27 @@ class AgentTaskRunner(
                         } else {
                             executedAnyDeviceOrUiTool = true
                             val execResult = try {
+                                if (name == "answer_with_search") {
+                                    runCatching {
+                                        android.util.Log.d(
+                                            "JarvisResearch",
+                                            "planner_call tool=$name args=${
+                                                com.jarvis.assistant.search.GeminiGroundedSearchRepository.redactAndPreview(args.toString(), 200)
+                                            }"
+                                        )
+                                    }
+                                }
                                 val out = executeTool(name, args)
+                                if (name == "answer_with_search") {
+                                    runCatching {
+                                        android.util.Log.d(
+                                            "JarvisResearch",
+                                            "planner_result tool=$name ok=${out.response.get("ok")} preview=${
+                                                com.jarvis.assistant.search.GeminiGroundedSearchRepository.redactAndPreview(out.response.toString(), 240)
+                                            }"
+                                        )
+                                    }
+                                }
                                 loopController.clearUnhandledToolError(name)
                                 out.response
                             } catch (t: Throwable) {
@@ -968,6 +1063,12 @@ class AgentTaskRunner(
         return items
     }
 
+    private fun logPhase(stage: String, detail: String) {
+        val safeDetail = com.jarvis.assistant.security.SensitiveTextRedactor.redact(detail)
+        runCatching { android.util.Log.d("JarvisAgent", "[$stage] $safeDetail") }
+        ServiceLogBuffer.log("agent", "[$stage] $safeDetail")
+    }
+
     private fun finishAndRecord(
         goal: String,
         ok: Boolean,
@@ -990,6 +1091,31 @@ class AgentTaskRunner(
         } else {
             planner.finishPlan(summary)
         }
+        when {
+            markCancelled || status == "cancelled" -> {
+                com.jarvis.assistant.service.JarvisRuntimeState.setCancelled("stopped", speakText = "Stopped.")
+                logPhase("CANCELLED", "steps=$stepsExecuted")
+            }
+            needsConfirmation -> {
+                val prompt = confirmationPrompt ?: summary
+                com.jarvis.assistant.service.JarvisRuntimeState.setWaitingConfirm(prompt)
+                logPhase("WAITING_CONFIRMATION", "steps=$stepsExecuted err=${error ?: "confirm"}")
+            }
+            needsUserAction -> {
+                val reason = pauseReason ?: "user_step"
+                val prompt = pausePrompt ?: summary
+                com.jarvis.assistant.service.JarvisRuntimeState.setPaused(reason, prompt)
+                logPhase("PAUSED", "reason=$reason steps=$stepsExecuted")
+            }
+            ok -> {
+                com.jarvis.assistant.service.JarvisRuntimeState.setDone(summary.take(72), speakText = summary.take(140))
+                logPhase("COMPLETED", "steps=$stepsExecuted done=${doneItems.size}")
+            }
+            else -> {
+                com.jarvis.assistant.service.JarvisRuntimeState.setError(summary.take(80), speakText = summary.take(140))
+                logPhase("STOPPED_ERROR", "status=$status steps=$stepsExecuted err=${error ?: "failed"}")
+            }
+        }
         taskHistoryStore?.record(
             TaskHistoryEntry(
                 goal = goal,
@@ -1000,7 +1126,6 @@ class AgentTaskRunner(
                 steps = historySteps
             )
         )
-        ServiceLogBuffer.log("agent", "$status ($stepsExecuted steps): ${summary.take(120)}")
         return AgentGoalResult(
             ok = ok,
             summary = summary,
@@ -1326,6 +1451,20 @@ class AgentTaskRunner(
             "write_settings_permission_needed",
             "dnd_permission_needed"
         )
+        private val NON_RETRYABLE_ACTION_ERRORS = setOf(
+            "user_step_required",
+            "confirmation_required",
+            "blocked_sensitive_app",
+            "blocked_restricted_permission",
+            "blocked_sensitive_input",
+            "permission_required",
+            "accessibility_off",
+            "missing_coordinates",
+            "missing_text",
+            "missing_package",
+            "missing_url",
+            "unsupported_action"
+        )
         private val CONFIRMABLE_TOOLS = setOf(
             "send_whatsapp_message",
             "send_sms",
@@ -1438,7 +1577,7 @@ SAFETY & PROMPT-INJECTION DEFENSE (STRICT):
 - For OTP, captcha, password, PIN, or payment screens (user_step_required), let the user complete the step themselves and wait for them to say 'done' / 'continue'. Never ask for OTPs, passwords, PINs, or card numbers.
 - If required details are missing, call ask_user(question, reason="missing_details").
 - Always confirm BEFORE sending, calling, deleting, buying, booking, ordering, or posting. If a tool returns confirmation_required, STOP and ask that exact yes/no question.
-- Never open Chrome/browser just to answer research questions; use answer_with_search.
+- Never open Chrome/browser just to answer research questions; use answer_with_search, wait for its result, and speak/report the returned summary with 1-2 source names. NEVER output "undefined" and NEVER tell the user to read Chrome. Only if answer_with_search returns ok=false AND Accessibility is enabled may you open Chrome, wait for loading, read 2-3 results, and summarize them.
 - Never touch banking, payment, crypto, UPI, wallet, authenticator, or password-manager apps.
 - If the user corrects or changes the task mid-run, adapt immediately.
 - Finish with task_done(summary) or {"status": "COMPLETED", "summary": "..."} reporting honestly what succeeded, what failed (if anything), and why. Reply in the user's language (Marathi/Hindi/English)."""
