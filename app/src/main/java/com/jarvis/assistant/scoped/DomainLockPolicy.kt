@@ -40,11 +40,27 @@ object DomainLockPolicy {
         }
     }
 
+    private val NON_HOST_SCHEMES = setOf(
+        "javascript", "data", "file", "content", "intent", "mailto", "tel", "sms", "blob", "about", "magnet"
+    )
+
     /** Extracts and normalizes a hostname from a full URL or bare host string. */
     fun normalizeHost(rawHostOrUrl: String?): String? {
         if (rawHostOrUrl.isNullOrBlank()) return null
         val trimmed = rawHostOrUrl.trim()
         if (trimmed.any { it <= ' ' || it == '\u007f' }) return null
+
+        // Block opaque URI schemes without "://" (e.g., javascript:alert(1), data:..., tel:123)
+        if (!trimmed.contains("://")) {
+            val firstColon = trimmed.indexOf(':')
+            if (firstColon >= 0) {
+                val beforeColon = trimmed.substring(0, firstColon).lowercase(Locale.ROOT)
+                val afterColon = trimmed.substring(firstColon + 1)
+                    .substringBefore('/').substringBefore('?').substringBefore('#')
+                val isNumericPort = afterColon.isNotEmpty() && afterColon.all { it.isDigit() }
+                if (!isNumericPort || beforeColon in NON_HOST_SCHEMES) return null
+            }
+        }
 
         val withScheme = if (trimmed.contains("://")) trimmed else "https://$trimmed"
         val scheme = extractScheme(withScheme)
@@ -54,6 +70,10 @@ object DomainLockPolicy {
         val afterScheme = withScheme.substringAfter("://")
         val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
         if (authority.contains('@')) return null
+        if (authority.contains(':')) {
+            val port = authority.substringAfter(':')
+            if (port.isNotEmpty() && !port.all { it.isDigit() }) return null
+        }
 
         val rawHost = parseHostSafely(withScheme) ?: authority.substringBefore(':')
         val cleaned = rawHost
