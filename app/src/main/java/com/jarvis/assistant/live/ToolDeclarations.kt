@@ -539,6 +539,125 @@ object ToolDeclarations {
                 ),
                 listOf("taskId")
             ))
+            add(decl(
+                "read_screen_nodes",
+                "Reads compact interactive UI elements, text, and bounds from the current screen via AccessibilityService.",
+                props("timeout_ms" to intProp("Optional stability wait timeout in ms (500-8000).")),
+                emptyList()
+            ))
+            add(decl(
+                "click_text",
+                "Finds and taps an interactive element by its visible label or text (auto-scrolls if needed).",
+                props(
+                    "label" to strProp("Visible text or label to tap."),
+                    "user_confirmed" to boolProp("True only after explicit user confirmation for risky actions.")
+                ),
+                listOf("label")
+            ))
+            add(decl(
+                "click_bounds",
+                "Taps normalized screen coordinates (x, y in 0.0..1.0) when an element has no accessibility node.",
+                props(
+                    "x" to numProp("Normalized X coordinate (0..1)."),
+                    "y" to numProp("Normalized Y coordinate (0..1).")
+                ),
+                listOf("x", "y")
+            ))
+            add(decl(
+                "type_into_field",
+                "Types text into an editable field identified by target hint/label and optionally submits.",
+                props(
+                    "targetHint" to strProp("Field label or hint text."),
+                    "text" to strProp("Text to enter (never pass OTPs, passwords, or card numbers)."),
+                    "submit" to boolProp("Whether to press IME submit/search after typing.")
+                ),
+                listOf("text")
+            ))
+            add(decl(
+                "scroll_screen",
+                "Scrolls the active screen in a direction (down, up, left, right).",
+                props("direction" to strProp("Scroll direction: down, up, left, or right.")),
+                listOf("direction")
+            ))
+            add(decl(
+                "navigate_back",
+                "Performs the Android Back navigation action.",
+                props(),
+                emptyList()
+            ))
+            add(decl(
+                "open_url_in_browser",
+                "Opens an http/https URL in Chrome (or specified browser) while enforcing optional domain scoping.",
+                props(
+                    "url" to strProp("Full http/https URL to open."),
+                    "package_name" to strProp("Optional browser package, defaults to com.android.chrome."),
+                    "allowed_domain" to strProp("Optional domain lock restricting redirects/navigation.")
+                ),
+                listOf("url")
+            ))
+            add(decl(
+                "query_media_downloads",
+                "Lists recently completed files from DownloadManager / MediaStore.Downloads matching optional filters.",
+                props(
+                    "name_contains" to strProp("Optional filename substring filter."),
+                    "since_ms" to intProp("Optional epoch millis lower bound."),
+                    "limit" to intProp("Max files to return (1-30).")
+                ),
+                emptyList()
+            ))
+            add(decl(
+                "send_downloaded_file_whatsapp",
+                "Hands off the latest matching downloaded file to WhatsApp via FileProvider / ACTION_SEND. Requires confirmation for sensitive docs (Aadhaar/PAN/KYC).",
+                props(
+                    "name_contains" to strProp("Optional filename filter."),
+                    "caption" to strProp("Optional message caption."),
+                    "user_confirmed" to boolProp("True ONLY after explicit user confirmation.")
+                ),
+                emptyList()
+            ))
+            add(decl(
+                "parse_or_format_data",
+                "Formats or summarizes structured text/JSON/lines locally without opening apps.",
+                props(
+                    "data" to strProp("Raw input string."),
+                    "mode" to strProp("One of: summary, pretty_json, extract_lines.")
+                ),
+                listOf("data")
+            ))
+            add(decl(
+                "create_or_export_file",
+                "Writes a safe non-executable file to app-private Downloads/jarvis_exports and returns a FileProvider URI.",
+                props(
+                    "filename" to strProp("Target filename (no executable extensions)."),
+                    "content" to strProp("UTF-8 file contents.")
+                ),
+                listOf("filename", "content")
+            ))
+            add(decl(
+                "open_otp_window",
+                "Opens a temporary volatile-memory-only OTP capture window during a user-initiated verification step.",
+                props("ttl_seconds" to intProp("Window duration in seconds (15-180). Default 120.")),
+                emptyList()
+            ))
+            add(decl(
+                "agent_control",
+                "Controls active autonomous task execution: pause, takeover, resume, or abort.",
+                props(
+                    "action" to strProp("One of: pause, takeover, resume, abort."),
+                    "approve_confirmation" to boolProp("True when resuming to approve a pending confirmation gate.")
+                ),
+                listOf("action")
+            ))
+            add(decl(
+                "run_task_plan",
+                "Runs an explicit multi-step DAG TaskPlan with dependencies, retries, risk gates, and checkpoint resume.",
+                props(
+                    "goal" to strProp("Overall task goal."),
+                    "allowed_domain" to strProp("Optional domain lock host."),
+                    "nodes_json" to strProp("JSON array of plan nodes with id, kind, label, tool, args_json, depends_on.")
+                ),
+                listOf("goal", "nodes_json")
+            ))
         }
 
         val toolObj = JsonObject().apply {

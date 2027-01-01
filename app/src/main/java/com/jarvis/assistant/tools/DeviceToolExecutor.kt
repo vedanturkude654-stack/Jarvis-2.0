@@ -122,6 +122,47 @@ class DeviceToolExecutor(context: Context) {
         return startIntent(intent, "url_opened")
     }
 
+    /**
+     * Opens an http/https URL in the specified browser (default Chrome) while enforcing optional
+     * per-run [allowed_domain] scoping and [DomainLockPolicy].
+     */
+    fun openUrlInBrowser(args: JsonObject): JsonObject {
+        val raw = args.get("url")?.asString?.trim().orEmpty()
+        if (raw.isBlank()) return err("missing url")
+        val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: return err("invalid url")
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return err("blocked_url_scheme")
+
+        val allowedDomain = args.get("allowed_domain")?.asString?.trim()?.takeIf { it.isNotEmpty() }
+            ?: com.jarvis.assistant.agent.AgentExecutionBus.state.value.activeDomain
+        if (!com.jarvis.assistant.agent.AgentRiskPolicy.isUrlAllowedForRun(raw, allowedDomain)) {
+            return JsonObject().apply {
+                addProperty("ok", false)
+                addProperty("error", "blocked_domain")
+                addProperty("message", "Blocked off-domain navigation outside $allowedDomain.")
+            }
+        }
+        val domainBlocker = com.jarvis.assistant.scoped.DomainLockPolicy.checkActiveNavigation(raw)
+        if (domainBlocker != com.jarvis.assistant.scoped.ScopedBlocker.NONE) {
+            return JsonObject().apply {
+                addProperty("ok", false)
+                addProperty("error", domainBlocker.code)
+                addProperty("message", "Blocked off-domain navigation outside ${com.jarvis.assistant.scoped.DomainLockPolicy.activeLock?.allowedHost.orEmpty()}.")
+            }
+        }
+        val pkg = args.get("package_name")?.asString?.trim()?.ifEmpty { "com.android.chrome" }
+            ?: "com.android.chrome"
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            setPackage(pkg)
+        }
+        val fallbackIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val targetIntent = if (intent.resolveActivity(appContext.packageManager) != null) intent else fallbackIntent
+        return startIntent(targetIntent, "browser_url_opened")
+    }
+
     fun openChrome(args: JsonObject): JsonObject {
         val explicit = args.get("explicit_user_request")?.asBoolean ?: false
         if (!explicit) {

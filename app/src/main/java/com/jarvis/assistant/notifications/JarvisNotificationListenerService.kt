@@ -62,6 +62,11 @@ class JarvisNotificationListenerService : NotificationListenerService() {
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
         if (title.isEmpty() && text.isEmpty()) return null
+        // Scoped OTP bridge: capture in volatile memory ONLY during an active user-initiated window.
+        // Never cache, log, or forward OTP notifications to recentItems or any AI server.
+        if (com.jarvis.assistant.agent.ScopedOtpBridge.isWindowActive()) {
+            com.jarvis.assistant.agent.ScopedOtpBridge.onIncomingText(title, text)
+        }
         // Never cache or forward OTPs, PINs, passwords, verification codes, or API keys from SMS/WhatsApp/Email.
         if (com.jarvis.assistant.security.SensitiveTextRedactor.isSensitiveNotification(title, text)) return null
         val safeTitle = com.jarvis.assistant.security.SensitiveTextRedactor.redact(title)

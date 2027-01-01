@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -125,6 +126,55 @@ fun TaskProgressCard(
                     )
                 }
             }
+
+        val agentState by com.jarvis.assistant.agent.AgentExecutionBus.state.collectAsStateWithLifecycle()
+        if (agentState.isActive || agentState.isPaused) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = agentState.stepState.label.uppercase(),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp,
+                    letterSpacing = 1.sp,
+                    color = palette.foreground,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = if (agentState.isPaused) "resume" else "pause",
+                    style = JarvisStatusStyle,
+                    color = palette.foreground,
+                    modifier = Modifier
+                        .testTag("agent_pause_resume_button")
+                        .jellyPress {
+                            haptics.tap()
+                            if (agentState.isPaused) {
+                                com.jarvis.assistant.agent.AgentExecutionBus.requestResume(
+                                    approvePendingConfirmation = agentState.stepState == com.jarvis.assistant.agent.AgentStepState.PAUSED_FOR_CONFIRMATION
+                                )
+                            } else {
+                                com.jarvis.assistant.agent.AgentExecutionBus.requestPause()
+                            }
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+                Text(
+                    text = "take over",
+                    style = JarvisStatusStyle,
+                    color = palette.secondary,
+                    modifier = Modifier
+                        .testTag("agent_takeover_button")
+                        .jellyPress {
+                            haptics.tap()
+                            com.jarvis.assistant.agent.AgentExecutionBus.requestTakeover()
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
 
         Box(
             modifier = Modifier

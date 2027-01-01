@@ -80,6 +80,9 @@
         <package android:name="com.bsbportal.music" />
         <package android:name="com.apple.android.music" />
         <package android:name="com.amazon.mp3" />
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <package android:name="com.android.chrome" />
     </queries>
 
     <application
@@ -170,6 +173,16 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/jarvis_file_paths" />
+        </provider>
 
     </application>
 

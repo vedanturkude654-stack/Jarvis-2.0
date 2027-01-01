@@ -195,6 +195,104 @@ class ToolDispatcher(
             "scopedSoftwareDownload" -> handleScopedSoftwareDownload(args)
             "scopedMediaLookup" -> handleScopedMediaLookup(args)
             "cancelScopedTask" -> handleCancelScopedTask(args)
+            // Unified autonomous agent capability registry (delegating cleanly to existing engines).
+            "read_screen_nodes" -> ToolOutcome(screenExecutor.inspectScreen(args))
+            "capture_screen_snapshot" -> handleReadScreen()
+            "click_text" -> ToolOutcome(screenExecutor.findAndTap(JsonObject().apply {
+                addProperty("text", args.get("label")?.asString ?: args.get("text")?.asString.orEmpty())
+                args.get("user_confirmed")?.let { add("user_confirmed", it) }
+            }))
+            "click_bounds" -> ToolOutcome(screenExecutor.tap(args))
+            "type_into_field" -> ToolOutcome(screenExecutor.typeText(JsonObject().apply {
+                args.get("targetHint")?.asString?.let { addProperty("label", it) }
+                args.get("label")?.asString?.let { addProperty("label", it) }
+                args.get("element")?.let { add("element", it) }
+                addProperty("text", args.get("text")?.asString.orEmpty())
+                addProperty("submit", args.get("submit")?.asBoolean ?: false)
+            }))
+            "scroll_screen" -> ToolOutcome(screenExecutor.scroll(args))
+            "navigate_back" -> ToolOutcome(screenExecutor.pressKey(JsonObject().apply { addProperty("key", "back") }))
+            "open_url_in_browser" -> ToolOutcome(deviceExecutor.openUrlInBrowser(args))
+            "open_app_or_url" -> {
+                val url = args.get("url")?.asString?.trim().orEmpty()
+                if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
+                    ToolOutcome(deviceExecutor.openUrlInBrowser(args))
+                } else {
+                    handleOpenApp(JsonObject().apply {
+                        addProperty("name", args.get("name")?.asString ?: args.get("package_name")?.asString ?: url)
+                    })
+                }
+            }
+            "toggle_setting" -> ToolOutcome(deviceExecutor.openSystemSetting(args))
+            "manage_notifications" -> handleReadNotifications(args)
+            "query_media_downloads" -> ToolOutcome(
+                com.jarvis.assistant.agent.DownloadWhatsAppBridge.queryDownloadsJson(
+                    context = context,
+                    sinceMs = args.get("since_ms")?.asLong ?: 0L,
+                    nameContains = args.get("name_contains")?.asString.orEmpty(),
+                    limit = args.get("limit")?.asInt ?: 10
+                )
+            )
+            "share_intent" -> ToolOutcome(deviceExecutor.shareText(args))
+            "send_downloaded_file_whatsapp" -> ToolOutcome(
+                com.jarvis.assistant.agent.DownloadWhatsAppBridge.shareLatestDownloadToWhatsApp(
+                    context = context,
+                    nameContains = args.get("name_contains")?.asString.orEmpty(),
+                    sinceMs = args.get("since_ms")?.asLong ?: 0L,
+                    caption = args.get("caption")?.asString.orEmpty(),
+                    userConfirmed = args.get("user_confirmed")?.asBoolean ?: false
+                )
+            )
+            "read_clipboard" -> ToolOutcome(deviceExecutor.getClipboard())
+            "write_clipboard" -> ToolOutcome(deviceExecutor.setClipboard(args))
+            "parse_or_format_data" -> ToolOutcome(
+                com.jarvis.assistant.agent.TaskPlanOrchestrator.parseOrFormatData(
+                    raw = args.get("data")?.asString.orEmpty(),
+                    mode = args.get("mode")?.asString ?: "summary"
+                )
+            )
+            "create_or_export_file" -> ToolOutcome(
+                com.jarvis.assistant.agent.TaskPlanOrchestrator.createOrExportFile(
+                    context = context,
+                    filename = args.get("filename")?.asString.orEmpty(),
+                    content = args.get("content")?.asString.orEmpty()
+                )
+            )
+            "open_otp_window" -> {
+                val hints = args.get("sender_hints")?.asJsonArray
+                    ?.mapNotNull { it.takeIf { e -> e.isJsonPrimitive }?.asString }
+                    .orEmpty()
+                val ttlMs = (args.get("ttl_seconds")?.asLong ?: 120L) * 1_000L
+                com.jarvis.assistant.agent.ScopedOtpBridge.openWindow(senderHints = hints, ttlMs = ttlMs)
+                com.jarvis.assistant.agent.AgentExecutionBus.emit(
+                    com.jarvis.assistant.agent.AgentStepState.WAITING_OTP,
+                    "Waiting for OTP verification code..."
+                )
+                ToolOutcome(JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("status", "otp_window_open")
+                    addProperty("ttl_seconds", (ttlMs / 1_000L).coerceIn(15L, 180L))
+                    addProperty("message", "Listening briefly for the verification code in volatile memory only.")
+                })
+            }
+            "close_otp_window" -> {
+                com.jarvis.assistant.agent.ScopedOtpBridge.closeWindow()
+                ToolOutcome(JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("status", "otp_window_closed")
+                })
+            }
+            "agent_control" -> handleAgentControl(args)
+            "run_task_plan" -> if (allowNestedBatch) handleRunTaskPlan(args) else errOutcome("nested_plan_blocked")
+            "run_legacy_cmd" -> {
+                val raw = args.get("command")?.asString?.removePrefix("CMD:")?.trim().orEmpty()
+                val parsed = QuickCommandParser.parseDirectCommand(raw)
+                if (parsed == null) {
+                    errOutcome("unrecognized_legacy_cmd")
+                } else {
+                    executeInternal(parsed.tool, parsed.args, allowNestedBatch = false)
+                }
+            }
             else -> ToolOutcome(JsonObject().apply {
                 addProperty("ok", false)
                 addProperty("error", "unknown_tool")
@@ -1003,6 +1101,105 @@ class ToolDispatcher(
             }
         }
         return ToolOutcome(obj)
+    }
+
+    private fun handleAgentControl(args: JsonObject): ToolOutcome {
+        val action = args.get("action")?.asString?.lowercase()?.trim().orEmpty()
+        val approve = args.get("approve_confirmation")?.asBoolean ?: false
+        return when (action) {
+            "pause" -> {
+                com.jarvis.assistant.agent.AgentExecutionBus.requestPause()
+                ToolOutcome(JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("status", "paused")
+                })
+            }
+            "takeover" -> {
+                com.jarvis.assistant.agent.AgentExecutionBus.requestTakeover()
+                ToolOutcome(JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("status", "paused_takeover")
+                    addProperty("message", "You have control. Tap Resume or say continue when done.")
+                })
+            }
+            "resume" -> {
+                com.jarvis.assistant.agent.AgentExecutionBus.requestResume(approvePendingConfirmation = approve)
+                ToolOutcome(JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("status", "resumed")
+                })
+            }
+            "abort", "stop", "cancel" -> {
+                planner.cancel()
+                com.jarvis.assistant.agent.AgentExecutionBus.requestAbort()
+                ToolOutcome(JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("status", "aborted")
+                })
+            }
+            else -> errOutcome("invalid_agent_control_action")
+        }
+    }
+
+    private suspend fun handleRunTaskPlan(args: JsonObject): ToolOutcome {
+        val goal = args.get("goal")?.asString?.trim().orEmpty()
+        if (goal.isBlank()) return errOutcome("missing_goal")
+        val allowedDomain = args.get("allowed_domain")?.asString?.trim()?.takeIf { it.isNotEmpty() }
+        val preApprove = args.get("pre_approve_sensitive")?.asBoolean ?: false
+        val rawNodes = args.get("nodes_json")?.asString?.trim().orEmpty()
+        val parsedArray = runCatching { JsonParser.parseString(rawNodes).asJsonArray }.getOrNull()
+            ?: return errOutcome("invalid_nodes_json")
+        if (parsedArray.size() == 0) return errOutcome("empty_plan_nodes")
+
+        val nodes = parsedArray.mapIndexedNotNull { idx, el ->
+            val obj = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapIndexedNotNull null
+            val tool = obj.get("tool")?.asString?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapIndexedNotNull null
+            val kind = runCatching {
+                com.jarvis.assistant.agent.PlanNodeKind.valueOf(
+                    obj.get("kind")?.asString?.uppercase()?.trim().orEmpty()
+                )
+            }.getOrDefault(com.jarvis.assistant.agent.PlanNodeKind.UI_INTERACT)
+            val deps = obj.get("depends_on")?.takeIf { it.isJsonArray }?.asJsonArray
+                ?.mapNotNull { it.takeIf { d -> d.isJsonPrimitive }?.asString }
+                .orEmpty()
+            val nodeArgs = obj.get("args_json")?.asString ?: obj.get("args")?.toString() ?: "{}"
+            com.jarvis.assistant.agent.TaskPlanNode(
+                id = obj.get("id")?.asString?.trim()?.takeIf { it.isNotEmpty() } ?: "step_${idx + 1}",
+                kind = kind,
+                label = obj.get("label")?.asString?.trim()?.takeIf { it.isNotEmpty() } ?: tool,
+                toolName = tool,
+                argsJson = nodeArgs,
+                domainLock = obj.get("domain_lock")?.asString?.trim()?.takeIf { it.isNotEmpty() } ?: allowedDomain,
+                dependsOn = deps,
+                onFailureBranchId = obj.get("on_failure_branch_id")?.asString?.trim()?.takeIf { it.isNotEmpty() }
+            )
+        }
+        if (nodes.isEmpty()) return errOutcome("empty_plan_nodes")
+
+        val plan = com.jarvis.assistant.agent.TaskPlan(
+            goal = goal,
+            allowedDomain = allowedDomain,
+            nodes = nodes
+        )
+        val ctx = com.jarvis.assistant.agent.ExecutionContext(
+            runId = plan.runId,
+            goal = goal,
+            allowedDomain = allowedDomain
+        )
+        val orchestrator = com.jarvis.assistant.agent.TaskPlanOrchestrator { toolName, toolArgs ->
+            executeInternal(toolName, toolArgs, allowNestedBatch = false)
+        }
+        val res = orchestrator.runPlan(plan, ctx, preApproveSensitiveExternal = preApprove)
+        return ToolOutcome(JsonObject().apply {
+            addProperty("ok", res.ok)
+            addProperty("summary", res.summary)
+            addProperty("result", res.summary)
+            addProperty("completed_count", res.completedCount)
+            addProperty("failed_count", res.failedCount)
+            addProperty("paused_for_confirmation", res.pausedForConfirmation)
+            addProperty("paused_for_takeover", res.pausedForTakeover)
+            res.confirmationPrompt?.let { addProperty("confirmation_prompt", it) }
+        })
     }
 
     private fun parseArgsObject(raw: String): JsonObject =

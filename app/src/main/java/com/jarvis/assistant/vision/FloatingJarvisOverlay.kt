@@ -266,6 +266,33 @@ class FloatingJarvisOverlay(
         actions.addView(chip("Summarise", false) { ask("Summarise the key points and any text on this screen.") })
         container.addView(actions)
 
+        // Agent takeover controls: Pause / Take Over / Resume / Abort (wired to AgentExecutionBus).
+        val agentControls = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START
+            setPadding(0, dp(8), 0, 0)
+        }
+        agentControls.addView(chip("Pause", false) {
+            com.jarvis.assistant.agent.AgentExecutionBus.requestPause()
+            answerText.text = "Task paused. Tap Resume when ready."
+        })
+        agentControls.addView(space(5))
+        agentControls.addView(chip("Take Over", false) {
+            com.jarvis.assistant.agent.AgentExecutionBus.requestTakeover()
+            answerText.text = "You have control (CAPTCHA/2FA/login). Tap Resume when done."
+        })
+        agentControls.addView(space(5))
+        agentControls.addView(chip("Resume", true) {
+            com.jarvis.assistant.agent.AgentExecutionBus.requestResume()
+            answerText.text = "Resuming task..."
+        })
+        agentControls.addView(space(5))
+        agentControls.addView(chip("Abort", false) {
+            com.jarvis.assistant.agent.AgentExecutionBus.requestAbort()
+            answerText.text = "Task aborted."
+        })
+        container.addView(agentControls)
+
         // Custom question row
         val inputRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
