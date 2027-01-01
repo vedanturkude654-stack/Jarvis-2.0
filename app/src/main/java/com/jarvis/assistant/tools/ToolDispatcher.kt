@@ -346,24 +346,29 @@ class ToolDispatcher(
         if (goal.isBlank()) return errOutcome("missing_goal")
         val confirmed = args.get("user_confirmed")?.asBoolean ?: false
         val result = runner(goal, confirmed)
+        val safeSummary = com.jarvis.assistant.search.GeminiGroundedSearchRepository.sanitizeAnswerText(result.summary)
+            ?: if (result.ok) "Task finished." else "Task stopped (${result.error ?: "failed"})."
         return ToolOutcome(JsonObject().apply {
             addProperty("ok", result.ok)
-            addProperty("summary", result.summary)
+            addProperty("result", safeSummary)
+            addProperty("summary", safeSummary)
             addProperty("steps_executed", result.stepsExecuted)
             if (result.needsConfirmation) {
                 addProperty("needs_confirmation", true)
-                addProperty("confirmation_prompt", result.confirmationPrompt ?: result.summary)
+                addProperty("confirmation_prompt", result.confirmationPrompt ?: safeSummary)
                 addProperty("instruction", "Ask the user this one yes/no question. If they say yes, call execute_goal again with user_confirmed=true.")
             } else if (result.needsUserAction) {
                 addProperty("needs_user_action", true)
                 addProperty("pause_reason", result.pauseReason ?: "user_step")
-                addProperty("pause_prompt", result.pausePrompt ?: result.summary)
+                addProperty("pause_prompt", result.pausePrompt ?: safeSummary)
                 addProperty("instruction", "Ask the user to complete this step or answer the question, then pause and wait for 'done' or their reply.")
-            } else if (result.error != null) {
-                addProperty("error", result.error)
-                addProperty("instruction", "Report honestly in one short sentence what worked and what stopped you.")
+            } else if (result.error != null || !result.ok) {
+                addProperty("error", result.error ?: "task_failed")
+                addProperty("do_not_retry", true)
+                addProperty("instruction", "The task stopped honestly — do NOT retry execute_goal automatically. Speak in one short sentence what worked, what failed, and why, then wait for the user.")
             } else {
-                addProperty("instruction", "The entire goal is finished. Speak the summary in one short natural sentence.")
+                addProperty("do_not_retry", true)
+                addProperty("instruction", "The entire goal is finished. Speak the summary in one short natural sentence. Do NOT call execute_goal again for this request.")
             }
         })
     }

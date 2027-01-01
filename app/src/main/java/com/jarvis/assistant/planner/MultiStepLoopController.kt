@@ -39,9 +39,9 @@ data class LoopUiAction(
 )
 
 sealed interface LoopDecision {
-    data class Completed(val summary: String) : LoopDecision
-    data object Wait : LoopDecision
-    data class Actions(val actions: List<LoopUiAction>) : LoopDecision
+    data class Completed(val summary: String, val thought: String? = null) : LoopDecision
+    data class Wait(val thought: String? = null) : LoopDecision
+    data class Actions(val actions: List<LoopUiAction>, val thought: String? = null) : LoopDecision
     data class Invalid(val reason: String) : LoopDecision
     data object NotStructured : LoopDecision
 }
@@ -72,14 +72,23 @@ class MultiStepLoopController(
     private val callCache = LinkedHashMap<String, JsonObject>()
     private val unhandledErrorCounts = mutableMapOf<String, Int>()
     private val historySummaries = mutableListOf<String>()
+    private val uiActionsOnScreen = mutableSetOf<String>()
+    private val failedCallKeys = mutableSetOf<String>()
+    private val passedCallKeys = mutableSetOf<String>()
+    @Volatile var consecutiveDuplicateCalls: Int = 0
+        private set
 
     fun reset() {
         state = LoopState.INIT
         unchangedScreenCount = 0
         lastScreenSignature = null
+        consecutiveDuplicateCalls = 0
         callCache.clear()
         unhandledErrorCounts.clear()
         historySummaries.clear()
+        uiActionsOnScreen.clear()
+        failedCallKeys.clear()
+        passedCallKeys.clear()
     }
 
     fun transition(newState: LoopState) {
@@ -108,8 +117,37 @@ class MultiStepLoopController(
             }
             return false
         }
+        if (prev != null && screenSignature != prev) {
+            uiActionsOnScreen.clear()
+        }
         unchangedScreenCount = 0
         return false
+    }
+
+    /** Tracks a structured UI action executed against the current screen so it is not blindly repeated. */
+    fun isRepeatedUiActionOnCurrentScreen(action: LoopUiAction): Boolean {
+        if (action.type == "NONE" || action.type == "WAIT") return false
+        val sig = lastScreenSignature ?: return false
+        if (sig.isBlank()) return false
+        val key = "$sig::${canonicalUiActionKey(action)}"
+        return key in uiActionsOnScreen
+    }
+
+    fun recordUiActionOnCurrentScreen(action: LoopUiAction) {
+        if (action.type == "NONE" || action.type == "WAIT") return
+        val sig = lastScreenSignature ?: return
+        if (sig.isBlank()) return
+        uiActionsOnScreen.add("$sig::${canonicalUiActionKey(action)}")
+    }
+
+    /** Increments duplicate-call streak; returns true when the loop must stop to prevent repeating forever. */
+    fun recordDuplicateCall(threshold: Int = MAX_CONSECUTIVE_DUPLICATES): Boolean {
+        consecutiveDuplicateCalls++
+        return consecutiveDuplicateCalls >= threshold
+    }
+
+    fun clearDuplicateCallStreak() {
+        consecutiveDuplicateCalls = 0
     }
 
     /** Returns a cached duplicate-call response with "do not repeat" guidance when applicable. */
@@ -117,20 +155,36 @@ class MultiStepLoopController(
         if (toolName in NON_CACHEABLE_TOOLS) return null
         val key = canonicalCallKey(toolName, args)
         val cached = callCache[key] ?: return null
+        val alreadyPassed = key in passedCallKeys
+        val alreadyFailed = key in failedCallKeys
         return cached.deepCopy().apply {
             addProperty("duplicate_call_cached", true)
             addProperty(
                 "notice",
-                "This exact tool call with identical parameters already ran. Do not repeat it; check the current screen state and pick the next step or finish."
+                when {
+                    alreadyPassed ->
+                        "STOP REPEATING: This exact tool call already PASSED. Think: is the user's goal now done? If yes, call task_done(summary) right now. Otherwise choose a DIFFERENT next step."
+                    alreadyFailed ->
+                        "STOP REPEATING: This exact tool call already FAILED. Do not retry identical arguments. Think why it failed and try ONE genuinely different safe approach or stop honestly with task_done."
+                    else ->
+                        "This exact tool call with identical parameters already ran. Do not repeat it; check the current screen state and pick the next step or finish."
+                }
             )
         }
     }
 
-    /** Saves a successful/completed tool call result for future deduplication. */
+    /** Saves a successful or failed tool call result for future deduplication and pass/fail awareness. */
     fun cacheToolResult(toolName: String, args: JsonObject, result: JsonObject) {
         if (toolName in NON_CACHEABLE_TOOLS) return
         val key = canonicalCallKey(toolName, args)
         callCache[key] = result.deepCopy()
+        val ok = result.get("ok")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean == true
+        if (ok) {
+            passedCallKeys.add(key)
+            failedCallKeys.remove(key)
+        } else {
+            failedCallKeys.add(key)
+        }
     }
 
     /**
@@ -250,7 +304,8 @@ class MultiStepLoopController(
         fun formatLoopScreenObservation(
             screenState: CompactScreenState?,
             screenChanged: Boolean? = null,
-            recentHistory: List<String> = emptyList()
+            recentHistory: List<String> = emptyList(),
+            reflection: String? = null
         ): String = buildString {
             if (screenState != null) {
                 append("CURRENT_SCREEN_STATE")
@@ -261,6 +316,9 @@ class MultiStepLoopController(
                     append("\nCHROME_BROWSER_HINT: Foreground app is Chrome. Use open_url(url, explicit_user_request=true) or tap the url_bar and SET_TEXT/type_text with submit=true to navigate websites. Use CLICK(x,y) on web buttons/links, SET_TEXT on web search/form inputs, and SWIPE to scroll pages. Never touch payment, bank, crypto, OTP, or CAPTCHA pages.")
                 }
             }
+            if (!reflection.isNullOrBlank()) {
+                append('\n').append(reflection)
+            }
             if (recentHistory.isNotEmpty()) {
                 append("\nRECENT_ACTIONS: ").append(recentHistory.takeLast(8).joinToString(" -> "))
             }
@@ -268,6 +326,59 @@ class MultiStepLoopController(
 
         const val MAX_ACTION_RETRIES = 2
         const val MAX_PLAN_STEPS = 12
+        const val MAX_CONSECUTIVE_DUPLICATES = 2
+
+        /** Native device/data tools that do not necessarily change the visible screen hierarchy. */
+        val NON_UI_NATIVE_TOOLS = setOf(
+            "set_alarm", "set_timer", "create_note", "list_notes", "delete_note",
+            "calculate", "get_device_status", "answer_with_search",
+            "set_volume", "set_brightness", "set_dnd", "set_flashlight",
+            "set_clipboard", "get_clipboard", "share_text",
+            "save_memory", "recall_memories", "forget_memory",
+            "save_routine", "list_routines", "delete_routine",
+            "read_notifications", "draft_email", "create_calendar_event",
+            "download_file", "list_music_apps", "set_music_app", "list_installed_apps",
+            "media_control"
+        )
+
+        /** Only truly transient UI errors should auto-retry without going back to the planner to think. */
+        val TRANSIENT_RETRYABLE_ERRORS = setOf(
+            "timeout", "screen_busy", "stale_screen", "transient_error", "loading"
+        )
+
+        fun shouldAutoRetryActionError(errorCode: String?): Boolean =
+            errorCode != null && errorCode.lowercase() in TRANSIENT_RETRYABLE_ERRORS
+
+        fun canonicalUiActionKey(action: LoopUiAction): String = when (action.type) {
+            "CLICK", "TAP" -> "${action.type}:${action.x?.toInt()},${action.y?.toInt()}"
+            "SWIPE" -> "SWIPE:${action.x1?.toInt()},${action.y1?.toInt()}->${action.x2?.toInt()},${action.y2?.toInt()}"
+            "SET_TEXT" -> "SET_TEXT:${action.x?.toInt() ?: -1},${action.y?.toInt() ?: -1}:${action.text?.trim()?.lowercase().orEmpty()}"
+            "OPEN_APP" -> "OPEN_APP:${action.packageName?.trim()?.lowercase().orEmpty()}"
+            "OPEN_URL" -> "OPEN_URL:${action.url?.trim().orEmpty()}"
+            else -> action.type
+        }
+
+        /**
+         * Forces the planner to think about the outcome of the previous action before acting again,
+         * preventing blind repeated attempts on both PASS and FAIL.
+         */
+        fun buildOutcomeReflectionBlock(
+            actionLabel: String,
+            ok: Boolean,
+            errorCode: String? = null,
+            detail: String? = null,
+            isUiTool: Boolean = true,
+            screenChanged: Boolean? = null
+        ): String = when {
+            ok && !isUiTool ->
+                "OUTCOME_CHECK [$actionLabel -> PASSED]: Do NOT repeat this tool. Think: is the user's overall goal now satisfied? If YES, call task_done(summary) or return {\"status\":\"COMPLETED\",\"thought\":\"...\",\"summary\":\"...\"} immediately. Otherwise do ONLY the next remaining step."
+            ok && screenChanged == false ->
+                "OUTCOME_CHECK [$actionLabel -> PASSED BUT SCREEN UNCHANGED]: The action reported ok=true, but the screen did not change. Do NOT blindly repeat the same tap/action. Think WHY nothing changed (already selected, wrong target, loading, or overlay) and pick ONE different safe action, wait, or stop honestly."
+            ok ->
+                "OUTCOME_CHECK [$actionLabel -> PASSED & SCREEN CHANGED]: Think: does the NEW screen satisfy the user's goal? If YES, finish immediately with task_done or COMPLETED — do NOT repeat this action."
+            else ->
+                "OUTCOME_CHECK [$actionLabel -> FAILED (error=${errorCode ?: "failed"}, reason=${detail?.take(100) ?: "unknown"})]: Do NOT repeat the exact same action or arguments. Think briefly: (1) why did it fail? (2) is there ONE genuinely different safe alternative? If NO safe alternative exists, stop honestly with task_done explaining what failed and why."
+        }
 
         val ALLOWED_ACTION_TYPES = setOf(
             "NONE", "WAIT", "CLICK", "TAP", "SWIPE", "SET_TEXT",
@@ -345,9 +456,9 @@ class MultiStepLoopController(
 
         /**
          * Strictly parses Gemini's JSON loop output:
-         * - `{"status": "COMPLETED", "summary": "..."}`
-         * - `{"status": "IN_PROGRESS", "action": "NONE"}`
-         * - `{"status": "IN_PROGRESS", "actions": [{"type": "CLICK", "x": 540, "y": 1200}, ...]}`
+         * - `{"status": "COMPLETED", "thought": "...", "summary": "..."}`
+         * - `{"status": "IN_PROGRESS", "thought": "...", "action": "NONE"}`
+         * - `{"status": "IN_PROGRESS", "thought": "...", "actions": [{"type": "CLICK", "x": 540, "y": 1200}, ...]}`
          * Returns [LoopDecision.Invalid] for malformed JSON or schema violations so the runner
          * NEVER falsely treats invalid output as completed.
          */
@@ -371,10 +482,12 @@ class MultiStepLoopController(
             val status = obj.get("status")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
                 ?.asString?.trim()?.uppercase()
                 ?: return LoopDecision.Invalid("Missing string 'status' field.")
+            val thought = obj.get("thought")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+                ?.asString?.trim()?.takeIf { it.isNotEmpty() }?.take(220)
 
             if (status == "COMPLETED") {
                 val summary = obj.get("summary")?.takeIf { !it.isJsonNull }?.asString?.trim().orEmpty()
-                return LoopDecision.Completed(summary)
+                return LoopDecision.Completed(summary = summary, thought = thought)
             }
             if (status != "IN_PROGRESS") {
                 return LoopDecision.Invalid("Unknown status '$status'. Use IN_PROGRESS or COMPLETED.")
@@ -382,7 +495,7 @@ class MultiStepLoopController(
             val singleAction = obj.get("action")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
                 ?.asString?.trim()?.uppercase()
             if (singleAction == "NONE" || singleAction == "WAIT") {
-                return LoopDecision.Wait
+                return LoopDecision.Wait(thought = thought)
             }
 
             val arr = obj.get("actions")?.takeIf { it.isJsonArray }?.asJsonArray
@@ -420,7 +533,7 @@ class MultiStepLoopController(
                 if (err != null) return LoopDecision.Invalid("actions[$idx]: $err")
                 parsed.add(action)
             }
-            return LoopDecision.Actions(parsed)
+            return LoopDecision.Actions(actions = parsed, thought = thought)
         }
     }
 }
