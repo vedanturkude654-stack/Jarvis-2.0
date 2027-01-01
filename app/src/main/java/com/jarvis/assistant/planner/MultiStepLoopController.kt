@@ -163,9 +163,9 @@ class MultiStepLoopController(
                 "notice",
                 when {
                     alreadyPassed ->
-                        "STOP REPEATING: This exact tool call already PASSED. Think: is the user's goal now done? If yes, call task_done(summary) right now. Otherwise choose a DIFFERENT next step."
+                        "Do not repeat this call: it already PASSED. Think: is the user's goal now done? If yes, call task_done(summary) right now. Otherwise choose a DIFFERENT next step."
                     alreadyFailed ->
-                        "STOP REPEATING: This exact tool call already FAILED. Do not retry identical arguments. Think why it failed and try ONE genuinely different safe approach or stop honestly with task_done."
+                        "Do not repeat this call: it already FAILED. Think why it failed and try ONE genuinely different safe approach or stop honestly with task_done."
                     else ->
                         "This exact tool call with identical parameters already ran. Do not repeat it; check the current screen state and pick the next step or finish."
                 }
