@@ -32,6 +32,12 @@ class JarvisPreferences(context: Context) {
     )
     val wakeLanguageMode: StateFlow<WakeLanguageMode> = _wakeLanguageMode.asStateFlow()
 
+    private val _wakeWordSensitivity = MutableStateFlow(
+        plainPrefs.getFloat(KEY_WAKE_SENSITIVITY, DEFAULT_WAKE_SENSITIVITY)
+            .coerceIn(0.20f, 0.90f)
+    )
+    val wakeWordSensitivity: StateFlow<Float> = _wakeWordSensitivity.asStateFlow()
+
     private val _darkTheme = MutableStateFlow(
         plainPrefs.getBoolean(KEY_DARK_THEME, true)
     )
@@ -250,6 +256,12 @@ class JarvisPreferences(context: Context) {
         _voiceLockThreshold.value = clamped
     }
 
+    fun setWakeWordSensitivity(sensitivity: Float) {
+        val clamped = sensitivity.coerceIn(0.20f, 0.90f)
+        plainPrefs.edit().putFloat(KEY_WAKE_SENSITIVITY, clamped).apply()
+        _wakeWordSensitivity.value = clamped
+    }
+
     fun setGamingModeEnabled(enabled: Boolean) {
         plainPrefs.edit().putBoolean(KEY_GAMING_MODE, enabled).apply()
         _gamingModeEnabled.value = enabled
@@ -345,6 +357,7 @@ class JarvisPreferences(context: Context) {
         private const val KEY_VOICE = "selected_voice"
         private const val KEY_WAKE_WORD_ENABLED = "wake_word_enabled"
         private const val KEY_WAKE_LANGUAGE = "wake_language_mode"
+        private const val KEY_WAKE_SENSITIVITY = "wake_word_sensitivity"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_PERSONA_HANDOFFS = "persona_handoffs_enabled"
         private const val KEY_PERSONA_ACCENTS = "persona_accents_enabled"
@@ -369,6 +382,7 @@ class JarvisPreferences(context: Context) {
         private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"
         private const val DEFAULT_LANGUAGE = "auto"
         const val DEFAULT_VOICE_LOCK_THRESHOLD = 0.62f
+        const val DEFAULT_WAKE_SENSITIVITY = 0.55f
         const val DEFAULT_GLASS_INTENSITY = 0.70f
         const val DEFAULT_GLASS_CLARITY_BLUR_DP = 0f
         const val NOT_SET_LABEL = "not set"

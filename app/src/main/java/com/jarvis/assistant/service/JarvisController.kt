@@ -72,6 +72,7 @@ data class JarvisUiState(
     val selectedVoice: VoiceOption = VoiceOption.DEFAULT,
     val wakeWordEnabled: Boolean = true,
     val wakeLanguageMode: WakeLanguageMode = WakeLanguageMode.EN_US,
+    val wakeWordSensitivity: Float = JarvisPreferences.DEFAULT_WAKE_SENSITIVITY,
     val darkTheme: Boolean = true,
     val accessibilityEnabled: Boolean = false,
     val screenVisionActive: Boolean = false,
@@ -146,6 +147,7 @@ class JarvisController private constructor(context: Context) {
         onNameLearned = { name -> preferences.setUserName(name) }
     )
     val orbPresetStore = OrbPresetStore(appContext)
+    val glassDockConfigStore = com.jarvis.assistant.ui.theme.GlassDockConfigStore(appContext)
     val voicePreviewPlayer = VoicePreviewPlayer(
         preferences = preferences,
         onPlaybackStarted = { pauseWakeWord() },
@@ -422,6 +424,7 @@ class JarvisController private constructor(context: Context) {
                 selectedVoice = preferences.selectedVoice.value,
                 wakeWordEnabled = preferences.wakeWordEnabled.value,
                 wakeLanguageMode = preferences.wakeLanguageMode.value,
+                wakeWordSensitivity = preferences.wakeWordSensitivity.value,
                 darkTheme = preferences.darkTheme.value,
                 personaHandoffsEnabled = preferences.personaHandoffsEnabled.value,
                 personaAccentsEnabled = preferences.personaAccentsEnabled.value,
@@ -1332,6 +1335,11 @@ class JarvisController private constructor(context: Context) {
     fun setVoiceLockThreshold(threshold: Float) {
         preferences.setVoiceLockThreshold(threshold)
         _uiState.update { it.copy(voiceLockThreshold = preferences.voiceLockThreshold.value) }
+    }
+
+    fun setWakeWordSensitivity(sensitivity: Float) {
+        preferences.setWakeWordSensitivity(sensitivity)
+        _uiState.update { it.copy(wakeWordSensitivity = preferences.wakeWordSensitivity.value) }
     }
 
     fun toggleDebugVisible() {

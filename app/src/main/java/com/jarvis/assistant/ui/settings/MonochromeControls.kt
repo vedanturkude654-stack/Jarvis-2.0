@@ -93,23 +93,23 @@ fun SettingsHeader(
             fontSize = 24.sp,
             color = palette.foreground
         )
-        Box(
+        com.jarvis.assistant.ui.theme.JarvisGlassSurface(
+            isBottomDock = true,
+            maxCornerDp = 22f,
             modifier = Modifier
                 .heightIn(min = 42.dp)
                 .testTag("back_link")
                 .semantics { contentDescription = backCd }
-                .crystalGlassCard(shape = RoundedCornerShape(21.dp))
                 .jellyPress {
                     haptics.tap()
                     onBack()
                 }
-                .padding(horizontal = 16.dp, vertical = 9.dp),
-            contentAlignment = Alignment.Center
         ) {
             Text(
                 text = stringResource(R.string.back_link),
                 style = JarvisStatusStyle,
-                color = palette.foreground
+                color = palette.foreground,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
             )
         }
     }
@@ -129,6 +129,16 @@ fun MonochromeSwitch(
     val crystal = LocalCrystalGlass.current
     val haptics = LocalJarvisHaptics.current
     val onePx = with(LocalDensity.current) { 1.toDp() }
+    if (glass.enabled) {
+        com.jarvis.assistant.ui.theme.GlassBouncyToggle(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            testTag = testTag,
+            contentDescriptionText = contentDescriptionText,
+            modifier = modifier
+        )
+        return
+    }
     val thumbOffset by animateDpAsState(
         targetValue = if (checked) 24.dp else 4.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow, dampingRatio = Spring.DampingRatioMediumBouncy),
@@ -167,19 +177,8 @@ fun MonochromeSwitch(
             modifier = Modifier
                 .width(46.dp)
                 .height(26.dp)
-                .then(
-                    if (glass.enabled) {
-                        Modifier.crystalGlassCard(
-                            shape = CircleShape,
-                            emphasized = checked,
-                            tintColor = if (checked) Color(0xFF38BDF8) else Color.Unspecified
-                        )
-                    } else {
-                        Modifier
-                            .border(onePx, if (checked) palette.foreground else palette.secondary, CircleShape)
-                            .background(if (checked) palette.foreground else palette.background, CircleShape)
-                    }
-                ),
+                .border(onePx, if (checked) palette.foreground else palette.secondary, CircleShape)
+                .background(if (checked) palette.foreground else palette.background, CircleShape),
             contentAlignment = Alignment.CenterStart
         ) {
             Box(
@@ -191,15 +190,7 @@ fun MonochromeSwitch(
                         scaleY = 1f / (0.88f + 0.12f * thumbStretch.value)
                     }
                     .clip(CircleShape)
-                    .background(
-                        when {
-                            glass.enabled && checked -> palette.foreground
-                            glass.enabled -> palette.secondary.copy(alpha = 0.85f)
-                            checked -> palette.background
-                            else -> palette.secondary
-                        },
-                        CircleShape
-                    )
+                    .background(if (checked) palette.background else palette.secondary, CircleShape)
             )
         }
     }
@@ -217,17 +208,32 @@ fun PlainTextAction(
     val palette = LocalJarvisPalette.current
     val glass = LocalLiquidGlass.current
     val haptics = LocalJarvisHaptics.current
+    if (glass.enabled) {
+        com.jarvis.assistant.ui.theme.JarvisGlassSurface(
+            isBottomDock = true,
+            emphasized = emphasized,
+            maxCornerDp = 22f,
+            modifier = modifier
+                .heightIn(min = 44.dp)
+                .testTag(testTag)
+                .jellyPress {
+                    haptics.tap()
+                    onClick()
+                }
+        ) {
+            Text(
+                text = label,
+                style = JarvisStatusStyle,
+                color = if (emphasized) palette.foreground else palette.secondary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
+        }
+        return
+    }
     Box(
         modifier = modifier
             .heightIn(min = 44.dp)
             .testTag(testTag)
-            .then(
-                if (glass.enabled) {
-                    Modifier.crystalGlassCard(shape = RoundedCornerShape(22.dp), emphasized = emphasized)
-                } else {
-                    Modifier
-                }
-            )
             .jellyPress {
                 haptics.tap()
                 onClick()

@@ -46,6 +46,7 @@ import com.jarvis.assistant.ui.orb.OrbConfig
 import com.jarvis.assistant.ui.orb.OrbPreset
 import com.jarvis.assistant.ui.settings.AiProviderSettingsScreen
 import com.jarvis.assistant.ui.settings.ApiKeyEditorScreen
+import com.jarvis.assistant.ui.settings.GlassCustomizerScreen
 import com.jarvis.assistant.ui.settings.NotesScreen
 import com.jarvis.assistant.ui.settings.OrbCustomizationScreen
 import com.jarvis.assistant.ui.settings.SettingsScreen
@@ -57,6 +58,7 @@ import com.jarvis.assistant.ui.theme.JarvisTheme
 private enum class JarvisScreen {
     HOME,
     SETTINGS,
+    GLASS_CUSTOMIZER,
     AI_PROVIDER,
     API_KEY,
     VOICE_PICKER,
@@ -150,6 +152,7 @@ class MainActivity : ComponentActivity() {
             val uiState by controller.uiState.collectAsStateWithLifecycle()
             val orbConfig by controller.orbPresetStore.config.collectAsStateWithLifecycle()
             val orbPresets by controller.orbPresetStore.presets.collectAsStateWithLifecycle()
+            val glassDockConfig by controller.glassDockConfigStore.config.collectAsStateWithLifecycle()
             val profiles by controller.personalityStore.profiles.collectAsStateWithLifecycle()
             val memories by controller.memoryStore.memories.collectAsStateWithLifecycle()
             val recentTurns by controller.memoryStore.recentTurns.collectAsStateWithLifecycle()
@@ -194,7 +197,8 @@ class MainActivity : ComponentActivity() {
                 glassClarityBlurDp = uiState.glassClarityBlurDp,
                 elasticBounceEnabled = uiState.elasticBounceEnabled,
                 sfxMuted = uiState.sfxMuted,
-                personaAccentsEnabled = uiState.personaAccentsEnabled
+                personaAccentsEnabled = uiState.personaAccentsEnabled,
+                glassDockConfig = glassDockConfig
             ) {
                 JarvisAppContent(
                     controller = controller,
@@ -413,6 +417,7 @@ private fun JarvisAppContent(
             }
             JarvisScreen.API_KEY,
             JarvisScreen.VOICE_LOCK -> guideSubReturn
+            JarvisScreen.GLASS_CUSTOMIZER,
             JarvisScreen.AI_PROVIDER,
             JarvisScreen.VOICE_PICKER,
             JarvisScreen.PERSONALITIES,
@@ -522,6 +527,7 @@ private fun JarvisAppContent(
                 onOpenTaskHistory = { screen = JarvisScreen.TASK_HISTORY },
                 onOpenServiceLogs = { screen = JarvisScreen.SERVICE_LOGS },
                 onToggleWakeWord = { controller.setWakeWordEnabled(it) },
+                onChangeWakeSensitivity = { controller.setWakeWordSensitivity(it) },
                 onToggleCrowdMode = { controller.setCrowdModeEnabled(it) },
                 onToggleWakeLanguage = { controller.toggleWakeLanguageMode() },
                 onOpenVoiceLock = {
@@ -529,6 +535,7 @@ private fun JarvisAppContent(
                     screen = JarvisScreen.VOICE_LOCK
                 },
                 onOpenOrbStudio = { screen = JarvisScreen.ORB_STUDIO },
+                onOpenGlassCustomizer = { screen = JarvisScreen.GLASS_CUSTOMIZER },
                 onToggleTheme = { controller.setDarkTheme(it) },
                 onToggleLiquidGlass = { controller.setLiquidGlassEnabled(it) },
                 onChangeGlassIntensity = { controller.setLiquidGlassIntensity(it) },
@@ -548,6 +555,12 @@ private fun JarvisAppContent(
                 onOpenNotificationSettings = onOpenNotificationSettings,
                 onTogglePersonaHandoffs = { controller.setPersonaHandoffsEnabled(it) },
                 onOpenBatterySettings = onOpenBatterySettings
+            )
+
+            JarvisScreen.GLASS_CUSTOMIZER -> GlassCustomizerScreen(
+                activePersona = uiState.activePersona,
+                store = controller.glassDockConfigStore,
+                onBack = { screen = JarvisScreen.SETTINGS }
             )
 
             JarvisScreen.AI_PROVIDER -> AiProviderSettingsScreen(

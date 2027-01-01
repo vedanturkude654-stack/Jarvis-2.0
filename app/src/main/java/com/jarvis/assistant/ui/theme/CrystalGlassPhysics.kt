@@ -452,12 +452,13 @@ fun CrystalGlassInsetSection(
             color = palette.foreground.copy(alpha = 0.52f),
             modifier = Modifier.padding(start = 10.dp, top = 16.dp, bottom = 8.dp)
         )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .crystalGlassCard(shape = RoundedCornerShape(22.dp))
+        JarvisGlassSurface(
+            isBottomDock = false,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            content()
+            Column(modifier = Modifier.fillMaxWidth()) {
+                content()
+            }
         }
     }
 }

@@ -69,6 +69,7 @@ fun JarvisTheme(
     elasticBounceEnabled: Boolean = true,
     sfxMuted: Boolean = false,
     personaAccentsEnabled: Boolean = true,
+    glassDockConfig: GlassDockConfig = GlassDockConfig(),
     content: @Composable () -> Unit
 ) {
     val palette = if (darkTheme) {
@@ -129,6 +130,7 @@ fun JarvisTheme(
         LocalJarvisPalette provides palette,
         LocalLiquidGlass provides glassConfig,
         LocalCrystalGlass provides crystalConfig,
+        LocalJarvisGlassTheme provides glassDockConfig,
         LocalJarvisHaptics provides haptics
     ) {
         MaterialTheme(

@@ -62,32 +62,42 @@ fun ApiKeyEditorScreen(
     var testStatus by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.background)
-            .windowInsetsPadding(WindowInsets.safeDrawing),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        com.jarvis.assistant.ui.theme.CrystalGlassBackdrop(
+            persona = com.jarvis.assistant.persona.Persona.JARVIS,
+            auraCenterYFraction = 0.25f
+        )
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 600.dp)
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(bottom = 48.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            SettingsHeader(title = "api key", onBack = onBack)
-            HairlineDivider()
-
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
+                    .widthIn(max = 600.dp)
             ) {
-                Text(
-                    text = "current: $maskedCurrentKey",
-                    style = JarvisStatusStyle,
-                    color = palette.secondary
-                )
+                SettingsHeader(title = "api key", onBack = onBack)
+
+                com.jarvis.assistant.ui.theme.JarvisGlassSurface(
+                    isBottomDock = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 22.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
+                        Text(
+                            text = "current: $maskedCurrentKey",
+                            style = JarvisStatusStyle,
+                            color = palette.secondary
+                        )
 
                 Box(
                     modifier = Modifier
@@ -209,6 +219,8 @@ fun ApiKeyEditorScreen(
                         }
                     )
                 }
+            }
+        }
             }
         }
     }

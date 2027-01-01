@@ -61,10 +61,12 @@ fun SettingsScreen(
     onOpenTaskHistory: () -> Unit,
     onOpenServiceLogs: () -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
+    onChangeWakeSensitivity: (Float) -> Unit = {},
     onToggleCrowdMode: (Boolean) -> Unit,
     onToggleWakeLanguage: () -> Unit,
     onOpenVoiceLock: () -> Unit,
     onOpenOrbStudio: () -> Unit,
+    onOpenGlassCustomizer: () -> Unit = {},
     onToggleTheme: (Boolean) -> Unit,
     onToggleLiquidGlass: (Boolean) -> Unit = {},
     onChangeGlassIntensity: (Float) -> Unit = {},
@@ -146,6 +148,16 @@ fun SettingsScreen(
                         testTag = "settings_wake_word_switch"
                     )
                     CrystalHairline()
+                    GlassSliderRow(
+                        label = "Wake Sensitivity",
+                        valueLabel = "${(uiState.wakeWordSensitivity * 100).toInt()}%",
+                        value = uiState.wakeWordSensitivity,
+                        onValueChange = onChangeWakeSensitivity,
+                        valueRange = 0.20f..0.90f,
+                        accent = aura.badgeAccent,
+                        testTag = "settings_wake_sensitivity_slider"
+                    )
+                    CrystalHairline()
                     GlassNavRow(
                         label = "Wake Pack",
                         value = uiState.wakeLanguageMode.label,
@@ -183,6 +195,14 @@ fun SettingsScreen(
 
                 // (2) APPEARANCE & FEEL
                 CrystalGlassInsetSection(header = "2 · Appearance & Feel") {
+                    GlassNavRow(
+                        label = "Glass Customizer",
+                        subtitle = "Lens / Classic · presets · dock & card style",
+                        value = "customize",
+                        testTag = "settings_glass_customizer_row",
+                        onClick = onOpenGlassCustomizer
+                    )
+                    CrystalHairline()
                     GlassNavRow(
                         label = "Orb Studio",
                         value = "customize",
@@ -521,53 +541,16 @@ private fun GlassSliderRow(
     accent: Color,
     testTag: String
 ) {
-    val palette = LocalJarvisPalette.current
-    Column(
+    com.jarvis.assistant.ui.theme.LiquidSphereSlider(
+        label = label,
+        value = value,
+        onValueChange = onValueChange,
+        valueRange = valueRange,
+        valueLabel = valueLabel,
+        accent = accent,
+        testTag = testTag,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 54.dp)
-            .padding(horizontal = 14.dp, vertical = 12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                fontFamily = FontFamily.SansSerif,
-                fontWeight = FontWeight.Normal,
-                fontSize = 15.sp,
-                color = palette.foreground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp)
-            )
-            Text(
-                text = valueLabel,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                letterSpacing = 0.8.sp,
-                color = accent,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.wrapContentWidth()
-            )
-        }
-        Spacer(modifier = Modifier.width(1.dp))
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = valueRange,
-            colors = SliderDefaults.colors(
-                thumbColor = palette.foreground,
-                activeTrackColor = accent,
-                inactiveTrackColor = Color.White.copy(alpha = 0.14f)
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag(testTag)
-        )
-    }
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    )
 }

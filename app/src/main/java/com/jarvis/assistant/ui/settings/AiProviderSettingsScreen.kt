@@ -140,28 +140,38 @@ fun AiProviderSettingsScreen(
         list.take(60)
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.background)
-            .windowInsetsPadding(WindowInsets.safeDrawing),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        com.jarvis.assistant.ui.theme.CrystalGlassBackdrop(
+            persona = com.jarvis.assistant.persona.Persona.JARVIS,
+            auraCenterYFraction = 0.22f
+        )
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 600.dp)
-                .verticalScroll(rememberScrollState())
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            SettingsHeader(title = "ai provider", onBack = onBack)
-            HairlineDivider()
-
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                    .widthIn(max = 600.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 48.dp)
             ) {
+                SettingsHeader(title = "ai provider", onBack = onBack)
+
+                com.jarvis.assistant.ui.theme.JarvisGlassSurface(
+                    isBottomDock = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp)
+                    ) {
                 // 1. Provider Presets
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -611,6 +621,8 @@ fun AiProviderSettingsScreen(
                 }
 
                 Spacer(modifier = Modifier.height(24.dp))
+                    }
+                }
             }
         }
     }

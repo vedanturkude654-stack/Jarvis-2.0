@@ -25,8 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -51,7 +49,9 @@ import com.jarvis.assistant.persona.PersonalityProfile
 import com.jarvis.assistant.persona.ReplyLength
 import com.jarvis.assistant.ui.orb.OrbConfig
 import com.jarvis.assistant.ui.orb.OrbStyle
+import com.jarvis.assistant.ui.theme.JarvisGlassSurface
 import com.jarvis.assistant.ui.theme.JarvisStatusStyle
+import com.jarvis.assistant.ui.theme.LiquidSphereSlider
 import com.jarvis.assistant.ui.theme.LocalJarvisPalette
 import com.jarvis.assistant.ui.theme.crystalGlassCard
 import com.jarvis.assistant.ui.theme.jellyPress
@@ -109,14 +109,18 @@ fun PersonalitySettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     // Segmented row with colored persona dots + animated mini-orb preview + Test SFX audition.
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .crystalGlassCard(shape = RoundedCornerShape(22.dp), emphasized = true)
-                            .padding(16.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    JarvisGlassSurface(
+                        isBottomDock = false,
+                        emphasized = true,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -253,6 +257,7 @@ fun PersonalitySettingsScreen(
                                 )
                             }
                         }
+                        }
                     }
 
                     Text(
@@ -317,38 +322,22 @@ fun PersonalitySettingsScreen(
                     }
                 }
 
-                Text(
-                    text = "speaking speed: ${"%.2f".format(draft.speakingSpeed)}x",
-                    style = JarvisStatusStyle,
-                    color = palette.secondary
-                )
-                Slider(
+                LiquidSphereSlider(
+                    label = "Speaking Speed",
                     value = draft.speakingSpeed,
                     onValueChange = { draft = draft.copy(speakingSpeed = it) },
                     valueRange = 0.6f..1.5f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = palette.foreground,
-                        activeTrackColor = palette.foreground,
-                        inactiveTrackColor = palette.hairline
-                    ),
-                    modifier = Modifier.testTag("personality_speed_slider")
+                    valueLabel = "${"%.2f".format(draft.speakingSpeed)}x",
+                    testTag = "personality_speed_slider"
                 )
 
-                Text(
-                    text = "pitch: ${"%.2f".format(draft.pitch)}x",
-                    style = JarvisStatusStyle,
-                    color = palette.secondary
-                )
-                Slider(
+                LiquidSphereSlider(
+                    label = "Pitch",
                     value = draft.pitch,
                     onValueChange = { draft = draft.copy(pitch = it) },
                     valueRange = 0.7f..1.4f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = palette.foreground,
-                        activeTrackColor = palette.foreground,
-                        inactiveTrackColor = palette.hairline
-                    ),
-                    modifier = Modifier.testTag("personality_pitch_slider")
+                    valueLabel = "${"%.2f".format(draft.pitch)}x",
+                    testTag = "personality_pitch_slider"
                 )
 
                 Text("language", style = JarvisStatusStyle, color = palette.secondary)

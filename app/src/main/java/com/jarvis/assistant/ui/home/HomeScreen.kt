@@ -627,11 +627,12 @@ fun HomeScreen(
 
                     // Quick voice-trigger strip: 5 persona pills + compact History pill (pure transparent crystal glass).
                     val glassBlur = uiState.glassClarityBlurDp.dp
+                    val stripGlass = com.jarvis.assistant.ui.theme.LocalJarvisGlassTheme.current
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(stripGlass.pillSpacingDp.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Persona.entries.forEach { persona ->
@@ -661,7 +662,7 @@ fun HomeScreen(
                                         )
                                 )
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                                    modifier = Modifier.padding(horizontal = stripGlass.pillPaddingDp.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                                 ) {
@@ -784,34 +785,44 @@ fun HomeScreen(
                     }
                 }
 
-                // Single unified full-width crystal-glass prompt capsule + right-side live 5-bar waveform + blue gradient Mic/Send/Stop button.
+                // Single unified floating bottom dock capsule using LocalJarvisGlassTheme + dock-only shape controls.
                 if (!uiState.debugVisible) {
+                    val glassTheme = com.jarvis.assistant.ui.theme.LocalJarvisGlassTheme.current
                     val taskRunning = uiState.taskProgress?.isRunning == true
                     val hasDraftText = commandText.isNotBlank()
                     val placeholder = when {
                         taskRunning -> "correct task or type 'bas'..."
                         else -> "ask or command... (try 'switch to venom')"
                     }
-                    val capsuleBlur = uiState.glassClarityBlurDp.dp
+                    val dockHeightDp = (48f * glassTheme.barHeightFraction).coerceIn(42f, 72f).dp
+                    val dockBottomOffsetDp = glassTheme.bottomOffsetDp.coerceIn(0f, 48f).dp
+                    val dockWidthFraction = glassTheme.barWidthFraction.coerceIn(0.72f, 1.0f)
 
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 54.dp)
-                            .testTag("toggle_command_input")
+                            .padding(bottom = dockBottomOffsetDp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
+                        com.jarvis.assistant.ui.theme.JarvisGlassSurface(
+                            isBottomDock = true,
                             modifier = Modifier
-                                .matchParentSize()
-                                .crystalGlassCard(cornerRadius = 28.dp, blurDp = capsuleBlur)
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 54.dp)
-                                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .fillMaxWidth(dockWidthFraction)
+                                .heightIn(min = dockHeightDp)
+                                .testTag("toggle_command_input")
                         ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = dockHeightDp)
+                                    .padding(
+                                        start = glassTheme.pillPaddingDp.coerceIn(8f, 22f).dp,
+                                        end = 6.dp,
+                                        top = 6.dp,
+                                        bottom = 6.dp
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                         Box(
                             modifier = Modifier.weight(1f),
                             contentAlignment = Alignment.CenterStart
@@ -905,6 +916,7 @@ fun HomeScreen(
                                 else -> MicOutlineIcon(Color.White, Modifier.size(18.dp))
                             }
                         }
+                            }
                         }
                     }
                 }
@@ -912,7 +924,6 @@ fun HomeScreen(
         }
 
         // Slide-up translucent History drawer with spring-based vertical stretch/slide-in (drawerStretchUp).
-        val sheetBlur = uiState.glassClarityBlurDp.dp
         AnimatedVisibility(
             visible = historyOpen,
             enter = if (uiState.elasticBounceEnabled) {
@@ -945,7 +956,9 @@ fun HomeScreen(
                     ) { historyOpen = false },
                 contentAlignment = Alignment.BottomCenter
             ) {
-                Box(
+                com.jarvis.assistant.ui.theme.JarvisGlassSurface(
+                    isBottomDock = false,
+                    emphasized = true,
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 600.dp)
@@ -958,12 +971,6 @@ fun HomeScreen(
                             indication = null
                         ) {}
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .background(Color(0xA605060A), RoundedCornerShape(24.dp))
-                            .crystalGlassCard(cornerRadius = 24.dp, blurDp = sheetBlur, topHighlightAlpha = 0.30f)
-                    )
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
