@@ -70,6 +70,13 @@ object GeminiApiDiagnostics {
         "gemini-2.5-flash-lite"
     )
 
+    /** Stronger model order used ONLY for initial planning (turn 0) of complex multi-step tasks. */
+    val PLANNING_MODELS: List<String> = listOf(
+        "gemini-3.6-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash-lite"
+    )
+
     /**
      * Active Gemini Live WebSocket models (Dec 2026):
      * - models/gemini-3.1-flash-live-preview is the locked primary Live voice model.

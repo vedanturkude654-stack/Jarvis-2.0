@@ -324,9 +324,41 @@ class MultiStepLoopController(
             }
         }
 
-        const val MAX_ACTION_RETRIES = 2
+        const val MAX_ACTION_RETRIES = 1
         const val MAX_PLAN_STEPS = 12
         const val MAX_CONSECUTIVE_DUPLICATES = 2
+
+        /** Irreversible actions that must NEVER be auto-retried or repeated on failure/timeout. */
+        val IRREVERSIBLE_NO_RETRY_TOOLS = setOf(
+            "send_whatsapp_message",
+            "send_sms",
+            "call_contact",
+            "delete_note",
+            "delete_routine",
+            "forget_memory",
+            "share_text",
+            "draft_email",
+            "download_file",
+            "scopedSoftwareDownload"
+        )
+
+        private val COMPLEX_GOAL_REGEX = Regex(
+            "(\\band\\b|\\bthen\\b|\\bafter\\b|\\bbefore\\b|\\balso\\b|\\bcompare\\b|\\bbook\\b|\\border\\b|\\bbuy\\b|\\bpay\\b|\\bfill\\b|\\bschedule\\b|\\bresearch\\b|\\bchrome\\b|\\bwebsite\\b|\\baur\\b|\\bphir\\b|\\btab\\b|आणि|त्यानंतर|नंतर|मग|आधी|और|फिर|बाद)",
+            RegexOption.IGNORE_CASE
+        )
+
+        /**
+         * Classifies whether a goal needs the stronger thinking planner model for its initial plan
+         * (`turn == 0`), keeping simple single-step commands on the fastest model.
+         */
+        fun isComplexGoal(goal: String): Boolean {
+            val clean = goal.trim()
+            if (clean.isEmpty()) return false
+            val wordCount = clean.split(Regex("\\s+")).count { it.isNotBlank() }
+            if (wordCount >= 11) return true
+            if (clean.contains(',') || clean.contains(';')) return true
+            return COMPLEX_GOAL_REGEX.containsMatchIn(clean)
+        }
 
         /** Native device/data tools that do not necessarily change the visible screen hierarchy. */
         val NON_UI_NATIVE_TOOLS = setOf(
