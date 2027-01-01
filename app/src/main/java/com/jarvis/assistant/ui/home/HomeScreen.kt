@@ -1036,12 +1036,11 @@ fun HomeScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 displayTurns.forEach { (role, text) ->
-                                    Box(modifier = Modifier.fillMaxWidth()) {
-                                        Box(
-                                            modifier = Modifier
-                                                .matchParentSize()
-                                                .crystalGlassCard(cornerRadius = 16.dp, blurDp = sheetBlur)
-                                        )
+                                    com.jarvis.assistant.ui.theme.JarvisGlassSurface(
+                                        isBottomDock = false,
+                                        maxCornerDp = 16f,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
