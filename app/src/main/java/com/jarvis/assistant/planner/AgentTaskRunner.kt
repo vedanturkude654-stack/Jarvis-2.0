@@ -482,6 +482,19 @@ class AgentTaskRunner(
                                 }
 
                                 loopController.clearDuplicateCallStreak()
+                                if (stepsExecuted >= MAX_AGENT_STEPS) {
+                                    return@withContext finishAndRecord(
+                                        goal = cleanGoal,
+                                        ok = false,
+                                        status = if (doneItems.isNotEmpty()) "partial" else "failed",
+                                        summary = buildReport("Stopped: reached maximum limit of $MAX_AGENT_STEPS steps.", doneItems, failedItems),
+                                        stepsExecuted = stepsExecuted,
+                                        doneItems = doneItems,
+                                        failedItems = failedItems,
+                                        historySteps = historySteps,
+                                        error = "step_limit_reached"
+                                    )
+                                }
                                 loopController.transition(LoopState.EXECUTING)
                                 // Strict executor: execute ONE action per cycle -> observe -> reflect -> decide.
                                 val stepIndex = stepsExecuted++
@@ -527,13 +540,18 @@ class AgentTaskRunner(
                                 }
 
                                 // Record against the pre-action screen signature so we won't blindly re-fire it.
+                                val aAlreadyOpen = aRes.get("already_open")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean == true
                                 loopController.recordUiActionOnCurrentScreen(action)
-                                updateStepState(stepIndex, if (aOk) StepState.DONE else StepState.FAILED, aErr ?: if (aOk) "done" else "failed")
+                                updateStepState(
+                                    stepIndex,
+                                    if (aOk) StepState.DONE else StepState.FAILED,
+                                    if (aAlreadyOpen) "App already open, next step karo" else aErr ?: if (aOk) "done" else "failed"
+                                )
                                 if (aOk) {
                                     planner.resetConsecutiveFailures()
                                     doneItems.add(label)
-                                    historySteps.add(TaskHistoryStep(label, "done", "ui_action attempt=$attempt"))
-                                    loopController.recordHistory("$label:ok")
+                                    historySteps.add(TaskHistoryStep(label, "done", if (aAlreadyOpen) "App already open, next step karo" else "ui_action attempt=$attempt"))
+                                    loopController.recordHistory(if (aAlreadyOpen) "App already open, next step karo" else "$label:ok")
                                 } else {
                                     failedItems.add("$label (${aErr ?: "failed"})")
                                     historySteps.add(TaskHistoryStep(label, "failed", "${aErr ?: "failed"} attempt=$attempt"))
@@ -561,7 +579,7 @@ class AgentTaskRunner(
                                 // Wait & verify the resulting screen state before asking planner for the next step.
                                 loopController.transition(LoopState.VERIFYING)
                                 com.jarvis.assistant.service.JarvisRuntimeState.setVerifying("verifying $label...", action.type.lowercase())
-                                delay(480)
+                                if (!aAlreadyOpen) delay(480)
                                 val postScreen = captureCompactScreenSafe()
                                 if (postScreen?.blockedReason != null) {
                                     val reason = postScreen.blockedReason
@@ -580,7 +598,7 @@ class AgentTaskRunner(
                                         error = if (reason == "blocked_sensitive_app") "blocked_sensitive_app" else "user_step_required"
                                     )
                                 }
-                                if (postScreen != null && loopController.recordScreenProgress(postScreen.signature())) {
+                                if (!aAlreadyOpen && postScreen != null && loopController.recordScreenProgress(postScreen.signature())) {
                                     return@withContext finishAndRecord(
                                         goal = cleanGoal,
                                         ok = false,
@@ -593,15 +611,19 @@ class AgentTaskRunner(
                                         error = "no_progress_stop"
                                     )
                                 }
-                                val screenChangedNow = if (postScreen != null) loopController.unchangedScreenCount == 0 else null
-                                val reflection = MultiStepLoopController.buildOutcomeReflectionBlock(
-                                    actionLabel = label,
-                                    ok = aOk,
-                                    errorCode = aErr,
-                                    detail = aRes.get("message")?.asString ?: aErr,
-                                    isUiTool = true,
-                                    screenChanged = screenChangedNow
-                                )
+                                val screenChangedNow = if (aAlreadyOpen) true else if (postScreen != null) loopController.unchangedScreenCount == 0 else null
+                                val reflection = if (aAlreadyOpen) {
+                                    "App already open, next step karo. Do NOT call OPEN_APP again; proceed directly to the next step inside this app."
+                                } else {
+                                    MultiStepLoopController.buildOutcomeReflectionBlock(
+                                        actionLabel = label,
+                                        ok = aOk,
+                                        errorCode = aErr,
+                                        detail = aRes.get("message")?.asString ?: aErr,
+                                        isUiTool = true,
+                                        screenChanged = screenChangedNow
+                                    )
+                                }
                                 logPhase("VERIFYING", "action=${action.type} ok=$aOk screen_changed=$screenChangedNow")
                                 val feedbackText = buildString {
                                     append("ACTION_RESULT (one action executed, attempts=").append(attempt).append("): ").append(aRes.toString()).append('\n')
@@ -802,6 +824,19 @@ class AgentTaskRunner(
                             )
                         }
 
+                        if (stepsExecuted >= MAX_AGENT_STEPS) {
+                            return@withContext finishAndRecord(
+                                goal = cleanGoal,
+                                ok = false,
+                                status = if (doneItems.isNotEmpty()) "partial" else "failed",
+                                summary = buildReport("Stopped: reached maximum limit of $MAX_AGENT_STEPS steps.", doneItems, failedItems),
+                                stepsExecuted = stepsExecuted,
+                                doneItems = doneItems,
+                                failedItems = failedItems,
+                                historySteps = historySteps,
+                                error = "step_limit_reached"
+                            )
+                        }
                         val stepIndex = stepsExecuted++
                         val label = humanLabelFor(name, args)
                         if (stepIndex < stepLabels.size) {
@@ -1012,7 +1047,9 @@ class AgentTaskRunner(
                             )
                         }
 
+                        val alreadyOpen = resp.get("already_open")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }?.asBoolean == true
                         val detail = when {
+                            alreadyOpen -> "App already open, next step karo"
                             ok -> resp.get("status")?.asString ?: resp.get("result")?.asString ?: "done"
                             else -> resp.get("message")?.asString?.take(64) ?: errCode ?: "failed"
                         }
@@ -1024,7 +1061,11 @@ class AgentTaskRunner(
                             planner.clearFailure(actionKey)
                             doneItems.add(label)
                             historySteps.add(TaskHistoryStep(label, "done", detail))
-                            loopController.recordHistory("$label:ok")
+                            loopController.recordHistory(if (alreadyOpen) "App already open, next step karo" else "$label:ok")
+                            if (alreadyOpen) {
+                                executedAnyUiChangingTool = false
+                                turnReflections.add("App already open, next step karo. Do NOT call open_app again; proceed directly to the next step inside this app.")
+                            }
                             if (name in LEARNABLE_ROUTINE_TOOLS && !hitSensitiveGate) {
                                 learnableSteps.add(RoutineStep(label = label, tool = name, argsJson = args.toString()))
                             }
@@ -1491,6 +1532,17 @@ class AgentTaskRunner(
                     addProperty("ok", false); addProperty("error", "blocked_sensitive_app")
                     addProperty("message", "Cannot open protected banking/payment/crypto/password app.")
                 }
+                val currentPkg = runCatching { service?.rootInActiveWindow?.packageName?.toString() }.getOrNull()
+                if (com.jarvis.assistant.tools.DeviceToolExecutor.isPackageAlreadyOpen(currentPkg, pkg)) {
+                    return JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("already_open", true)
+                        addProperty("package", pkg)
+                        addProperty("status", "already_open")
+                        addProperty("result", "App already open, next step karo")
+                        addProperty("message", "App already open, next step karo")
+                    }
+                }
                 executeTool("open_app", JsonObject().apply { addProperty("name", pkg) }).response
             }
             "OPEN_URL" -> {
@@ -1599,7 +1651,8 @@ class AgentTaskRunner(
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-        private const val MAX_AGENT_TURNS = 25
+        const val MAX_AGENT_TURNS = 10
+        const val MAX_AGENT_STEPS = 10
         private const val MAX_UNCHANGED_STEPS = 3
         private val PERMISSION_PAUSE_ERRORS = setOf(
             "permission_required",

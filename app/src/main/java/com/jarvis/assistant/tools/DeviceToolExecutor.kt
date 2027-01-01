@@ -452,6 +452,20 @@ class DeviceToolExecutor(context: Context) {
         if (SafetyPolicy.isBlockedApp(pkg, label)) {
             return err("blocked_sensitive_app")
         }
+        val currentPkg = runCatching {
+            com.jarvis.assistant.service.JarvisAccessibilityService.instance
+                ?.rootInActiveWindow?.packageName?.toString()
+        }.getOrNull()
+        if (isPackageAlreadyOpen(currentPkg, pkg)) {
+            return JsonObject().apply {
+                addProperty("ok", true)
+                addProperty("already_open", true)
+                addProperty("package", pkg)
+                addProperty("status", "already_open_$label")
+                addProperty("result", "App already open, next step karo")
+                addProperty("message", "App already open, next step karo")
+            }
+        }
         val launch = pm.getLaunchIntentForPackage(pkg)?.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         } ?: return err("cannot_launch_app")
@@ -754,5 +768,14 @@ class DeviceToolExecutor(context: Context) {
     private fun err(code: String): JsonObject = JsonObject().apply {
         addProperty("ok", false)
         addProperty("error", code)
+    }
+
+    companion object {
+        /** True when the active Accessibility window already belongs to [targetPkg]. */
+        fun isPackageAlreadyOpen(currentPkg: String?, targetPkg: String?): Boolean {
+            val cur = currentPkg?.trim().orEmpty()
+            val target = targetPkg?.trim().orEmpty()
+            return cur.isNotEmpty() && target.isNotEmpty() && cur.equals(target, ignoreCase = true)
+        }
     }
 }

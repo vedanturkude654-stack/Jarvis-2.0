@@ -158,7 +158,13 @@ class JarvisController private constructor(context: Context) {
     private val searchRepository = GeminiGroundedSearchRepository(preferences, aiProviderStore)
 
     private val audioRouter = AudioSessionRouter(appContext)
-    private val failureSpeaker = com.jarvis.assistant.audio.FailureSpeaker(appContext)
+    private val failureSpeaker = com.jarvis.assistant.audio.FailureSpeaker(
+        context = appContext,
+        onSpeakStart = { pauseWakeWord() },
+        onSpeakDone = {
+            if (activeSession?.isActive() != true) ensureWakeWordRunning()
+        }
+    )
     val personaSfxEngine = com.jarvis.assistant.audio.PersonaSfxEngine()
     private val personaRouter = PersonaRouter()
     private val toolDispatcher = ToolDispatcher(
